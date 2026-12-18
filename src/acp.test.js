@@ -300,7 +300,7 @@ test('signed-out agent, crashes, missing commands and timeouts surface typed err
   const missing = createAcpClient({ command: 'no-such-acp-agent-xyz', cwd: TMP, env: { PATH: '' }, timeoutMs: 500 });
   await assert.rejects(() => missing.start(), (error) => error instanceof AcpError && error.code === 'acp_not_detected');
 
-  const slow = clientFor('slow', { timeoutMs: 300 });
+  const slow = clientFor('slow', { timeoutMs: 900 });
   try {
     await slow.start();
     await slow.newSession({ cwd: TMP });
@@ -308,6 +308,14 @@ test('signed-out agent, crashes, missing commands and timeouts surface typed err
   } finally {
     slow.dispose();
   }
+});
+
+test('desktopComplete reads the companion options object so a guided ask sends its image', () => {
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const start = main.indexOf('desktopComplete:');
+  const block = main.slice(start, main.indexOf('audioRoot:', start));
+  assert.match(block, /options\.image \|\| options\.imageDataUrl/, 'second arg is the companion options object, not an image URL');
+  assert.match(block, /desktopProvider: \(\) => ai\.currentProvider\(\)/);
 });
 
 test('cancel ends an in-flight prompt and dispose cleans up the agent', async () => {

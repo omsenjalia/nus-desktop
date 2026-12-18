@@ -52,19 +52,27 @@ function keyFor(provider) {
   if (provider === 'claude-code' || IS_ACP_PROVIDER(provider)) return '';
   return secrets.getSecret(keyNameFor(provider)) || '';
 }
+let lastProvider = '';
 // The provider the desktop actually uses right now. 'auto' means: Claude
 // Code when installed, else the first provider with a key stored, else a
 // configured custom endpoint, else nothing (the UI says so plainly).
 async function resolveProvider() {
   const choice = desktopProviderChoice();
-  if (choice !== 'auto') return choice;
+  if (choice !== 'auto') { lastProvider = choice; return choice; }
   const cliPath = await detectCli();
-  if (cliPath) return 'claude-code';
+  if (cliPath) { lastProvider = 'claude-code'; return 'claude-code'; }
   for (const p of ['anthropic', 'gemini', 'groq', 'openai', 'openrouter', 'nvidia', 'opencode']) {
-    if (keyFor(p)) return p;
+    if (keyFor(p)) { lastProvider = p; return p; }
   }
-  if (desktopBaseUrl()) return 'custom';
+  if (desktopBaseUrl()) { lastProvider = 'custom'; return 'custom'; }
+  lastProvider = 'none';
   return 'none';
+}
+// Sync view of the provider for callers that build error copy after a
+// completion attempt (the Companion's desktop brain attribution).
+function currentProvider() {
+  if (lastProvider) return lastProvider;
+  return desktopProviderChoice();
 }
 function resolveModel(provider) {
   if (provider === 'claude-code' || provider === 'anthropic') return activeModel();
@@ -787,4 +795,4 @@ async function testConnection() {
   return /\bOK\b/i.test(result.text) ? { ok: true } : { error: 'unexpected_reply' };
 }
 
-module.exports = { status, setApiKey, clearApiKey, testConnection, complete, completeStream, cancelStream, parseJsonBlock, MODEL, KEY_NAME, PROVIDERS, PROVIDER_LABELS, PROVIDER_DEFAULTS, setModel, activeModel, setDesktopProvider, setDesktopModel, setDesktopBaseUrl, desktopProviderChoice, desktopStatus, resolveModel, resolveProvider, setAcpCommand, acpSignInCommand, acpCommandLine, acpStatus, listAcpModels };
+module.exports = { status, setApiKey, clearApiKey, testConnection, complete, completeStream, cancelStream, parseJsonBlock, MODEL, KEY_NAME, PROVIDERS, PROVIDER_LABELS, PROVIDER_DEFAULTS, setModel, activeModel, setDesktopProvider, setDesktopModel, setDesktopBaseUrl, desktopProviderChoice, desktopStatus, resolveModel, resolveProvider, currentProvider, setAcpCommand, acpSignInCommand, acpCommandLine, acpStatus, listAcpModels };

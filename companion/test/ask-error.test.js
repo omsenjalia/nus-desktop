@@ -55,6 +55,28 @@ test('each kind of failure gets its own next step', () => {
   assert.match(plainAskError('gemini', 'something odd'), /Something went wrong getting an answer from Gemini\. Ask again/);
 });
 
+test('ACP agents are named as themselves, never as Claude Code', () => {
+  assert.equal(providerName('opencode-acp', ''), 'OpenCode');
+  assert.equal(providerName('antigravity', ''), 'Antigravity');
+  assert.equal(providerName('acp-custom', ''), 'the custom ACP agent');
+  // Older desktop callers labelled the fallback "claude (desktop)"; ACP error
+  // text still wins, so the toast never blames Claude Code.
+  assert.equal(providerName('claude (desktop)', 'acp_failed: agent exited'), 'the ACP agent');
+  assert.equal(providerName('', 'acp_not_authenticated'), 'the ACP agent');
+  const signedOut = plainAskError('opencode-acp', 'acp_not_authenticated: Please sign in');
+  assert.match(signedOut, /^OpenCode is not signed in on this computer\. In Settings, under Companion AI, press Sign in/);
+  assert.doesNotMatch(signedOut, /Claude Code/);
+  assert.match(plainAskError('antigravity', 'acp_not_detected: not found'), /^Antigravity was not found on this computer/);
+  assert.match(plainAskError('acp-custom', 'acp_spawn_failed: EACCES'), /^The custom ACP agent could not start/);
+  assert.equal(plainAskError('opencode-acp', 'acp_cancelled'), 'Stopped.');
+  assert.match(plainAskError('opencode-acp', 'acp_timeout'), /^OpenCode took too long to answer/);
+  const failed = plainAskError('opencode-acp', 'acp_failed: ACP agent exited (code 1)');
+  assert.match(failed, /^OpenCode returned an error\. Ask again\. If it keeps happening, check the agent in Settings, under Companion AI\.$/);
+  assert.doesNotMatch(failed, /Claude Code/);
+  assert.ok(failed.length < 220, 'one or two sentences: ' + failed);
+  assert.match(plainAskError('opencode-acp', 'something odd'), /getting an answer from OpenCode\./);
+});
+
 test('our own no-key sentence passes through unchanged', () => {
   const NO_KEY = 'No AI is set up yet. Add a free Gemini key or an Anthropic key under Settings > Keys in the Nūs Companion window, or sign in to Claude Code. The checklist there tests each one.';
   assert.equal(plainAskError('', new Error(NO_KEY)), NO_KEY);

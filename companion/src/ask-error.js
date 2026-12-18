@@ -9,15 +9,20 @@
 // Pure, no Electron: the guide, Hands, the assignment helper and index.js all
 // call it. get-started.js keeps its own words for the key box ("paste it here").
 
-const NAMES = { gemini: 'Gemini', anthropic: 'Anthropic', openai: 'OpenAI', nvidia: 'Nvidia', cli: 'Claude Code', 'claude-code': 'Claude Code', 'claude (desktop)': 'Claude Code', groq: 'Groq', openrouter: 'OpenRouter', opencode: 'opencode go', ollama: 'Ollama', custom: 'the custom endpoint' };
+const NAMES = { gemini: 'Gemini', anthropic: 'Anthropic', openai: 'OpenAI', nvidia: 'Nvidia', cli: 'Claude Code', 'claude-code': 'Claude Code', 'claude (desktop)': 'Claude Code', groq: 'Groq', openrouter: 'OpenRouter', opencode: 'opencode go', 'opencode-acp': 'OpenCode', antigravity: 'Antigravity', 'acp-custom': 'the custom ACP agent', ollama: 'Ollama', custom: 'the custom endpoint' };
 
 const NET = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|network|getaddrinfo|socket hang up/i;
 const SIGNED_OUT = /cli_not_logged_in|not logged in|\/login|failed to authenticate|oauth|session expired/i;
+const ACP_NAMES = { 'opencode-acp': 'OpenCode', antigravity: 'Antigravity', 'acp-custom': 'the custom ACP agent' };
 
 // Who answered, from the provider id, or from the error text when the caller
 // does not know (a Claude Code error starts "cli_", Gemini names its host).
+// An ACP error ("acp_failed: ...") names the ACP agent even when an older
+// caller still labels the desktop fallback "claude (desktop)".
 function providerName(provider, text) {
   const p = String(provider || '').toLowerCase();
+  if (ACP_NAMES[p]) return ACP_NAMES[p];
+  if (/^acp_/i.test(text)) return 'the ACP agent';
   if (NAMES[p]) return NAMES[p];
   if (/^cli_|claude code/i.test(text)) return 'Claude Code';
   if (/generativelanguage|gemini/i.test(text)) return 'Gemini';
@@ -31,11 +36,20 @@ function plainAskError(provider, raw) {
   const name = providerName(provider, text);
   const who = name || 'the AI';
   const Who = name || 'The AI';
+  const Lead = name ? name.charAt(0).toUpperCase() + name.slice(1) : 'The AI';
   const keys = 'Settings > Keys';
   // Already one of ours (the no-key copy, a spend cap): keep it.
   if (/^No AI is set up/i.test(text)) return text;
   if (/no_ai/i.test(text)) return 'No AI is set up yet. Add a free Gemini key in ' + keys + ', or sign in to Claude Code.';
   if (/aborted|AbortError/i.test(text)) return 'Stopped.';
+  // ACP agent failures get their own next step, never Claude Code's.
+  if (/acp_not_authenticated/i.test(text)) return Lead + ' is not signed in on this computer. In Settings, under Companion AI, press Sign in, then ask again.';
+  if (/acp_not_detected/i.test(text)) return Lead + ' was not found on this computer. In Settings, under Companion AI, add its command or install it, then try again.';
+  if (/acp_spawn_failed/i.test(text)) return Lead + ' could not start. In Settings, under Companion AI, check its command, then try again.';
+  if (/acp_cancelled/i.test(text)) return 'Stopped.';
+  if (/acp_timeout/i.test(text)) return Lead + ' took too long to answer. Ask again.';
+  if (/acp_protocol/i.test(text)) return Lead + ' could not talk to J.A.R.V.I.S. Update the agent, then try again.';
+  if (/acp_failed/i.test(text)) return Lead + ' returned an error. Ask again. If it keeps happening, check the agent in Settings, under Companion AI.';
   if (SIGNED_OUT.test(text)) return 'Claude Code is signed out on this computer. The quick fix: paste a free Gemini key on the dashboard, under Settings, Keys. Or sign Claude Code back in.';
   if (NET.test(text)) return 'I could not reach ' + who + '. Check your internet and ask again.';
   // Before the quota check: Anthropic's credit error mentions billing too.
@@ -73,7 +87,7 @@ function ownKeyStuck(provider, raw) {
   const text = String((raw && raw.message) || raw || '');
   if (!text || /aborted|AbortError/i.test(text)) return false;
   if (/^No AI is set up|no_ai/i.test(text)) return true;
-  if (SIGNED_OUT.test(text) || /cli_spawn_failed|cli_not_found|cli_spend_limit|usage limit/i.test(text)) return true;
+  if (SIGNED_OUT.test(text) || /cli_spawn_failed|cli_not_found|cli_spend_limit|usage limit|acp_not_authenticated|acp_not_detected|acp_spawn_failed/i.test(text)) return true;
   if (NET.test(text)) return false;
   if (/\b402\b|more credits|credit balance|insufficient.{0,12}credit|out of credits/i.test(text)) return true;
   if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|too many requests/i.test(text)) return true;

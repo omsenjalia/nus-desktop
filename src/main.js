@@ -820,7 +820,20 @@ app.whenReady().then(async () => {
     // The desktop's own AI (Claude Code if installed, else the Anthropic key)
     // as the Companion's fallback for guide pointing when it has no key of
     // its own. One prompt in, text out; the CLI can read an image file.
-    desktopComplete: (prompt, imageDataUrl) => ai.complete(prompt, { guidance: true, imageDataUrl }),
+    desktopComplete: async (prompt, options = {}) => {
+      const system = options.system == null ? '' : String(options.system);
+      const full = system ? system + '\n\n' + String(prompt == null ? '' : prompt) : String(prompt == null ? '' : prompt);
+      const result = await ai.complete(full, {
+        guidance: true,
+        imageDataUrl: options.image || options.imageDataUrl || undefined,
+        mode: options.mode,
+      });
+      if (!result.error && result.text && typeof options.onDelta === 'function') {
+        try { options.onDelta(result.text); } catch (_) { /* a callback never breaks the answer */ }
+      }
+      return { ...result, provider: ai.currentProvider() };
+    },
+    desktopProvider: () => ai.currentProvider(),
     audioRoot: () => path.join(app.getPath('userData'), 'companion', 'audio'),
     showDesktop: showDesktopWindow,
     showVoiceSetup: () => { showDesktopWindow(); if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => sendToDesktop('desktop:voice-setup', {})); else sendToDesktop('desktop:voice-setup', {}); },

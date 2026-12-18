@@ -1161,7 +1161,7 @@ async function runFeature(mode, userText) {
   // ranked next_moves ARE the answer, no model required.
   if (mode === 'guide') {
     const snapshot = desktopSnapshot();
-    const llm = createLLM(settings);
+    const llm = brainLlm(settings);
     const useProvider = llm.ready && settings.shareNusContextWithProvider === true;
     if (!useProvider) {
       send('llm:start', { userBubble: userText || 'What should I do?', small: false });
@@ -1209,8 +1209,8 @@ async function runFeature(mode, userText) {
 
   state.busy = true;
   notifyDesktopState();
+  const llm = brainLlm(settings);
   try {
-    const llm = createLLM(settings);
     const userBubble = def.userBubble !== null ? def.userBubble : (mode === 'ask' || mode === 'spar' ? userText : null);
     send('llm:start', { userBubble, small: !!def.small });
 
@@ -1297,8 +1297,8 @@ async function runFeature(mode, userText) {
     }
     send('llm:done', {});
   } catch (e) {
-    console.log('[llm] ' + (settings.provider || '') + ' failed: ' + (e && e.message ? e.message : String(e)));
-    send('llm:error', { message: plainAskError(settings.provider, e) });
+    console.log('[llm] ' + (llm.provider || settings.provider || '') + ' failed: ' + (e && e.message ? e.message : String(e)));
+    send('llm:error', { message: plainAskError(llm.provider || settings.provider, e) });
   } finally {
     state.busy = false;
     notifyDesktopState();
@@ -1775,7 +1775,7 @@ function registerIpc() {
   });
   companionIpc.handle('companion:ai:ready', () => {
     const settings = store.getSettings();
-    const llm = createLLM(settings);
+    const llm = brainLlm(settings);
     if (!llm.ready) noteStep('key_prompt_seen');
     return llm.ready
       ? { ok: true }
@@ -2455,7 +2455,7 @@ function warmRecallBrain() {
   if (Date.now() - recallWarmedAt < 30000 || typeof hooks.desktopWarm !== 'function') return;
   try {
     const own = createLLM(store.getSettings());
-    if (own.ready && !FORCE_CLAUDE_GUIDE) return;
+    if (own.ready && !FORCE_CLAUDE_GUIDE && !desktopBrainPreferred()) return;
     recallWarmedAt = Date.now();
     Promise.resolve(hooks.desktopWarm({ model: GUIDE_FAST_MODEL, fast: true, system: guideSystemPrompt(answerSystem(ANSWER_SYSTEM)) })).catch(() => {});
   } catch (_) { /* warming never breaks an ask */ }
@@ -3075,7 +3075,7 @@ function guideLlm() {
   if (own.ready && !FORCE_CLAUDE_GUIDE) return own;
   return companionGuideContext({
     ready: true,
-    provider: 'claude (desktop)',
+    get provider() { return typeof hooks.desktopProvider === 'function' ? (hooks.desktopProvider() || 'claude (desktop)') : 'claude (desktop)'; },
     model: GUIDE_FAST_MODEL,
     warmHint: () => lastDesktopWarm,
     // The screenshot rides along as an image block (src/claude-pool.js), the
@@ -3162,7 +3162,7 @@ function solveLlm() {
   if (typeof hooks.desktopComplete !== 'function') return own;
   return {
     ready: true,
-    provider: 'claude (desktop)',
+    get provider() { return typeof hooks.desktopProvider === 'function' ? (hooks.desktopProvider() || 'claude (desktop)') : 'claude (desktop)'; },
     async complete({ system, text, cap, model, effort, maxTokens, onToken }) {
       fs.mkdirSync(capturesDir(), { recursive: true });
       const file = path.join(capturesDir(), 'solve-' + Date.now() + '.jpg');
