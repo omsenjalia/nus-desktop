@@ -36,7 +36,7 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const reducedMotion=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const state = {
-  data: { courses: [], assignments: [], tasks: [], sources: [], integrations: [], automations: [], repeated_signals: [], preferences: {}, ranked: [], gpa: { courses: [], overall: null } },
+  data: { tasks: [], sources: [], integrations: [], automations: [], repeated_signals: [], preferences: {}, rag: null, agent: { state: 'IDLE', mode: 'guide' } },
   view: 'today',
   calendarCursor: new Date(),
   selectedDay: new Date().toISOString().slice(0, 10),
@@ -45,15 +45,13 @@ const state = {
 };
 
 const copy = {
-  today: ['Your semester, in focus.', 'Today'],
+  today: ['Your workspace, in focus.', 'Today'],
   calendar: ['Time, without the surprise.', 'Calendar'],
   tasks: ['Turn ambition into the next move.', 'Smart tasks'],
-  brain: ['See the semester think.', 'Map'],
+  brain: ['See your workspace think.', 'Map'],
   automations: ['Let the pattern carry itself.', 'Automations'],
   integrations: ['Bring the outside world into focus.', 'Integrations'],
-  semester: ['The full arc, before it surprises you.', 'Semester'],
   sources: ['Your context, with receipts.', 'Knowledge'],
-  email: ['Email your professor, in your voice.', 'Email'],
   companion: ['Your on-screen agent, on call.', 'Companion'],
   history: ['Every session, remembered.', 'History'],
   settings: ['Private by design.', 'Settings'],
@@ -88,31 +86,15 @@ async function load() {
   state.authConfig = await api.authConfig().catch(() => ({}));
   api.companionStatus?.().then((s)=>{ if(s){ companionState=s; renderHero(); } }).catch(()=>{});
   renderAll();
-  if (state.authConfig.outlook) {
-    api.outlookStatus().then(async (status) => {
-      state.outlook = status;
-      if (status.connected) {
-        state.style = await api.styleProfile().catch(() => null);
-        state.inbox = await api.outlookInbox().catch(() => null);
-      }
-      renderHero(); renderInbox();
-    }).catch(() => {});
-  }
 }
 
-// The rail is the single source of truth for navigation. Each top-level entry
-// is one view; `children` render inline beneath it and stay expanded whenever
-// that section is active. Map is promoted out of Semester to its own top-level
-// item because the knowledge graph is the product's whole thesis, not a pill
-// two clicks deep. Adding a view is a one-line change here.
 const rail = [
   { view: 'today', label: 'Today' },
   { view: 'brain', label: 'Map' },
   { view: 'calendar', label: 'Calendar' },
   { view: 'tasks', label: 'Smart tasks' },
-  { view: 'semester', label: 'Semester', children: [['semester', 'Overview'], ['sources', 'Knowledge']] },
+  { view: 'sources', label: 'Knowledge' },
   { view: 'companion', label: 'Knot', children: [['companion', 'Companion'], ['history', 'History']] },
-  { view: 'email', label: 'Email' },
   { view: 'automations', label: 'Connections', children: [['automations', 'Automations'], ['integrations', 'Integrations']] },
   { view: 'settings', label: 'Settings' },
 ];
@@ -143,7 +125,6 @@ function setView(name) {
   if (name === 'brain') setTimeout(renderBrain, 40);
   if (name === 'sources') renderSources();
   if (name === 'settings') renderSettings();
-  if (name === 'email') renderEmail();
   if (name === 'companion') { renderCompanionPanel(); renderChat(); }
   if (name === 'history') renderHistory();
 }
@@ -191,42 +172,50 @@ function renderAll() {
   renderTodo();
   renderConnections();
   renderStorage();
-  renderSemester();
   renderSources();
   renderIntegrations();
   renderAutomations();
   renderAuthState();
   renderLicenseState();
   if (state.view === 'brain') renderBrain();
-  if (state.view === 'email') renderEmail();
 }
 
 function renderToday() {
-  const { ranked, gpa } = state.data;
-  const next = ranked[0];
-  const urgent = ranked.filter((item) => item.days_left !== null && item.days_left <= 2);
-  const overdue = ranked.filter((item) => item.days_left < 0);
+  const openTasksList = (state.data.tasks || []).filter((t) => !t.done);
+  const sortedTasks = [...openTasksList].sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999'));
+  const next = sortedTasks[0];
+  const overdue = sortedTasks.filter((t) => t.due_date && dayDistance(t.due_date) < 0);
+  const urgent = sortedTasks.filter((t) => t.due_date && dayDistance(t.due_date) <= 2);
   $('#brief-copy').textContent = next
-    ? `${urgent.length ? `${urgent.length} item${urgent.length === 1 ? ' needs' : 's need'} attention.` : 'Your near-term load is calm.'} ${next.title} is the clearest next move.`
-    : 'Your semester is quiet. Import one real syllabus or add one commitment and J.A.R.V.I.S will shape the day around it.';
-  $('#today-list').innerHTML = ranked.length ? ranked.slice(0,3).map((item) => `<div class="move-row"><button class="check-button" data-move="${item.id}" title="Mark done">✓</button><div><strong>${esc(item.title)}</strong><small>${esc(item.course_name || 'General')} · ${esc(relativeDue(item.due_date))}</small></div><span class="due-chip">${esc(shortDate(item.due_date))}</span></div>`).join('') : '<div class="empty-state"><strong>Nothing ranked yet.</strong>Import a syllabus or add a task and your next three moves appear here.</div>';
+    ? `${urgent.length ? `${urgent.length} task${urgent.length === 1 ? ' needs' : 's need'} attention.` : 'Your near-term load is calm.'} ${next.title} is the clearest next move.`
+    : 'Your workspace is ready. Ask J.A.R.V.I.S about your Desktop projects or add a smart task to get started.';
+  $('#today-list').innerHTML = sortedTasks.length ? sortedTasks.slice(0,3).map((item) => `<div class="move-row"><button class="check-button" data-move="${item.id}" title="Mark done">✓</button><div><strong>${esc(item.title)}</strong><small>${esc(relativeDue(item.due_date))}</small></div><span class="due-chip">${esc(shortDate(item.due_date))}</span></div>`).join('') : '<div class="empty-state"><strong>Nothing ranked yet.</strong>Add a smart task or ask J.A.R.V.I.S to plan your day.</div>';
   renderHero();
   renderActivity();
-  renderInbox();
-  const overall = gpa.overall;
-  $('#gpa-pulse').innerHTML = `<div class="section-kicker">Semester pulse</div><div class="metric-row"><div class="metric-big">${overall == null ? '—' : overall.toFixed(2)}</div><div class="metric-caption">${overall == null ? 'Add grading weights to project your GPA.' : 'Projected GPA from known and assumed work.'}</div></div><div class="projection-track"><i style="width:${overall == null ? 0 : Math.min(100,overall/4*100)}%"></i></div>`;
-  $('#risk-pulse').innerHTML = `<div class="section-kicker">Risk watch</div>${overdue.length ? overdue.slice(0,2).map((item) => `<div class="risk-item"><i></i><div><strong>${esc(item.title)}</strong><small>${esc(item.course_name)}</small></div><span>${Math.abs(item.days_left)}d late</span></div>`).join('') : '<p class="calm-note">Nothing is overdue. J.A.R.V.I.S will surface pressure here before it becomes a surprise.</p>'}`;
-  const openTasks = state.data.tasks.filter((task) => !task.done).length;
+  const rag = state.data.rag || { files: 0, chunks: 0, watching: false };
+  const ragPulse = $('#rag-pulse');
+  if (ragPulse) {
+    ragPulse.innerHTML = `<div class="section-kicker">Desktop RAG</div><div class="metric-row"><div class="metric-big">${rag.files || 0}</div><div class="metric-caption">${rag.chunks || 0} indexed chunks across your Desktop &amp; projects.</div></div><div class="sheet-actions" style="justify-content:flex-start;min-height:0;margin-top:8px"><button id="rag-reindex-btn" class="quiet-button" type="button">Reindex Desktop</button></div>`;
+    $('#rag-reindex-btn')?.addEventListener('click', async () => {
+      const res = await api.ragReindex?.();
+      await load();
+      showToast(`Indexed ${res?.files || 0} files (${res?.chunks || 0} chunks).`);
+    });
+  }
+  $('#risk-pulse').innerHTML = `<div class="section-kicker">Risk watch</div>${overdue.length ? overdue.slice(0,2).map((item) => `<div class="risk-item"><i></i><div><strong>${esc(item.title)}</strong><small>${esc(relativeDue(item.due_date))}</small></div><span>${Math.abs(dayDistance(item.due_date))}d late</span></div>`).join('') : '<p class="calm-note">Nothing is overdue. J.A.R.V.I.S will surface pressure here before it becomes a surprise.</p>'}`;
+  const openTasks = openTasksList.length;
   const activeRules = state.data.automations.filter((item) => item.enabled).length;
-  $('#system-pulse').innerHTML = `<div class="section-kicker">This semester in J.A.R.V.I.S</div>
-    <div class="routine-row"><span class="routine-icon">▤</span><div><strong>${state.data.courses.length} course${state.data.courses.length===1?'':'s'}</strong><small>${state.data.sources.length} imported source${state.data.sources.length===1?'':'s'}</small></div><span class="routine-state">${state.data.courses.length ? 'tracked' : 'empty'}</span></div>
-    <div class="routine-row"><span class="routine-icon">✓</span><div><strong>${openTasks} open task${openTasks===1?'':'s'}</strong><small>${state.data.assignments.filter((item)=>item.status==='pending').length} pending deadline${state.data.assignments.filter((item)=>item.status==='pending').length===1?'':'s'}</small></div><span class="routine-state">${openTasks ? 'live' : 'clear'}</span></div>
+  const mode = state.data.agent?.mode || 'guide';
+  const modeBtn = $('#agent-mode-toggle');
+  if (modeBtn) modeBtn.textContent = `Mode: ${mode === 'actuate' ? 'Actuate' : 'Guide'}`;
+  $('#system-pulse').innerHTML = `<div class="section-kicker">Workspace pulse</div>
+    <div class="routine-row"><span class="routine-icon">▤</span><div><strong>${rag.files || 0} indexed file${rag.files===1?'':'s'}</strong><small>${state.data.sources.length} imported source${state.data.sources.length===1?'':'s'}</small></div><span class="routine-state">${rag.watching ? 'watching' : 'indexed'}</span></div>
+    <div class="routine-row"><span class="routine-icon">✓</span><div><strong>${openTasks} open task${openTasks===1?'':'s'}</strong><small>Tracked in Smart tasks</small></div><span class="routine-state">${openTasks ? 'live' : 'clear'}</span></div>
     <div class="routine-row"><span class="routine-icon">↻</span><div><strong>${activeRules} automation${activeRules===1?'':'s'}</strong><small>Local rules you approved</small></div><span class="routine-state">${activeRules ? 'active' : 'none'}</span></div>`;
 }
 
 function calendarItems() {
   return [
-    ...state.data.assignments.filter((item) => item.due_date).map((item) => ({...item,type:'deadline',course_name:state.data.courses.find((course) => course.id === item.course_id)?.name || 'Course'})),
     ...state.data.tasks.filter((item) => item.due_date && !item.done).map((item) => ({...item,type:'task'})),
     ...((state.data.gcal_events || []).filter((item) => item.due_date).map((item) => ({...item,type:'gcal',course_name:'Google'}))),
   ];
@@ -332,30 +321,15 @@ $('#add-task').addEventListener('click',()=>taskScrim.classList.remove('hidden')
 $('#task-close').addEventListener('click',()=>taskScrim.classList.add('hidden'));
 $('#modal-task-save').addEventListener('click',async()=>{if(await createTaskFrom($('#modal-task-title'),$('#modal-task-due'),$('#modal-task-minutes')))taskScrim.classList.add('hidden');});
 
-function renderSemester() {
-  const { gpa,courses,assignments }=state.data; const overall=gpa.overall;
-  const totals=gpa.courses.reduce((acc,course)=>({known:acc.known+(course.known_weight||0),assumed:acc.assumed+(course.assumed_weight||0)}),{known:0,assumed:0}); const total=totals.known+totals.assumed||1; const knownPct=Math.round(totals.known/total*100);
-  $('#gpa').innerHTML=`<div class="gpa-band"><div><div class="section-kicker">Projected standing</div><div class="gpa-number">${overall==null?'—':overall.toFixed(2)}<sup>/ 4.00</sup></div></div><div class="gpa-explainer"><strong>${overall==null?'The projection begins when grading weights exist.':`${knownPct}% of this projection is grounded in graded work.`}</strong><div class="known-bar"><i style="width:${knownPct}%"></i><i class="assumed" style="width:${100-knownPct}%"></i></div>Blue is known performance. Stone is the editable assumption for ungraded work.</div></div>`;
-  $('#radar-grid').innerHTML=courses.length?courses.map((course)=>{const projection=gpa.courses.find((item)=>item.course===course.name);const pending=assignments.filter((item)=>item.course_id===course.id&&item.status==='pending');const next=pending[0];return `<article class="course-lane"><div class="course-name"><strong>${esc(course.name)}</strong><small>${esc(course.code||`${course.credit_hours} credit hours`)}</small></div><div class="course-grade">${esc(projection?.letter||'—')}</div><div class="lane-track"><i class="lane-now"></i>${pending.slice(0,5).map((item,index)=>`<i class="deadline-dot${dayDistance(item.due_date)<=2?' risk':''}" style="left:${42+index*12}%"></i>`).join('')}</div><div class="course-next"><strong>${next?esc(shortDate(next.due_date)):'Clear'}</strong>${next?esc(next.title):'No pending work'}</div></article>`;}).join(''):'<div class="empty-state">Your semester has no lanes yet.</div>';
-}
-
 function sourceLabel(source){return source.title||String(source.file_path||'Imported source').split(/[\\/]/).pop();}
 function sourceGlyph(source){return source.source_type==='calendar_file'?'CAL':'DOC';}
 function kbMatches(text){const query=state.kb.query.trim().toLowerCase();return !query||String(text||'').toLowerCase().includes(query);}
 
 function kbBuckets(){
-  const { courses, sources, assignments } = state.data;
-  const courseEntries = courses.map((course) => {
-    const kids = [
-      ...sources.filter((source) => source.course_id === course.id).map((source) => ({ key: `source:${source.id}`, label: sourceLabel(source), meta: source.source_type })),
-      ...assignments.filter((item) => item.course_id === course.id).map((item) => ({ key: `assignment:${item.id}`, label: item.title, meta: item.due_date ? shortDate(item.due_date) : 'No date' })),
-    ];
-    return { key: `course:${course.id}`, label: course.name, meta: course.code || `${course.credit_hours || 0} credit hours`, children: kids };
-  });
+  const { sources, tasks } = state.data;
   return [
-    { id: 'courses', label: 'Courses', empty: 'No courses yet', entries: courseEntries },
-    { id: 'unfiled', label: 'Unfiled', empty: 'Nothing unfiled', entries: sources.filter((source) => !source.course_id).map((source) => ({ key: `source:${source.id}`, label: sourceLabel(source), meta: source.source_type, children: [] })) },
     { id: 'imports', label: 'Imports', empty: 'No imports yet', entries: sources.map((source) => ({ key: `source:${source.id}`, label: sourceLabel(source), meta: source.source_type, children: [] })) },
+    { id: 'tasks', label: 'Open tasks', empty: 'No open tasks', entries: (tasks || []).filter((t) => !t.done).map((t) => ({ key: `task:${t.id}`, label: t.title, meta: t.due_date ? shortDate(t.due_date) : 'No date', children: [] })) },
   ];
 }
 
@@ -391,47 +365,19 @@ function renderKbDetail() {
   const target = $('#memory-list');
   const [kind, rawId] = String(state.kb.selected || '').split(':');
   const id = Number(rawId);
-  const { courses, sources, assignments } = state.data;
-  if (kind === 'course') {
-    const course = courses.find((item) => item.id === id);
-    if (course) {
-      const work = assignments.filter((item) => item.course_id === course.id);
-      const files = sources.filter((item) => item.course_id === course.id);
-      target.innerHTML = `<div class="kb-detail-head"><div class="section-kicker">Course truth</div><h2>${esc(course.name)}</h2><p>${esc(course.code || 'No course code')} · ${course.credit_hours || 0} credit hours · ${esc(course.term || 'No term set')}</p>
-        <div class="course-edit"><div class="section-kicker">Edit course</div>
-          <label>Name<input data-course-field="name" value="${esc(course.name)}" /></label>
-          <label>Code<input data-course-field="code" value="${esc(course.code || '')}" placeholder="e.g. OPRE 3360" /></label>
-          <label>Credit hours<input data-course-field="credit_hours" type="number" min="0" max="12" step="0.5" value="${esc(course.credit_hours ?? '')}" /></label>
-          <label>Term<input data-course-field="term" value="${esc(course.term || '')}" placeholder="e.g. Fall 2026" /></label>
-          <button class="quiet-button" data-course-save="${course.id}">Save changes</button>
-        </div></div>
-        <div class="kb-detail-body">${work.length ? work.map((item) => `<article class="source-row"><div class="source-glyph">${esc((item.category || 'WK').slice(0, 2).toUpperCase())}</div><div class="source-name"><strong>${esc(item.title)}</strong><small>${esc(item.category || 'Uncategorised')}</small></div><div class="source-meta">${esc(item.due_date ? relativeDue(item.due_date) : 'No due date')}</div><div class="confidence">Confirmed</div></article>`).join('') : '<div class="empty-state">No confirmed work on this course yet.</div>'}</div>
-        <p class="kb-provenance">${files.length ? `Read from ${files.map((item) => esc(sourceLabel(item))).join(', ')}.` : 'Added by hand, not read from a file.'}</p>`;
-      return;
-    }
-  }
+  const { sources } = state.data;
   if (kind === 'source') {
     const source = sources.find((item) => item.id === id);
     if (source) {
-      const course = courses.find((item) => item.id === source.course_id);
-      target.innerHTML = `<div class="kb-detail-head"><div class="section-kicker">Imported source</div><h2>${esc(sourceLabel(source))}</h2><p>${esc(source.source_type)} · ${course ? `filed under ${esc(course.name)}` : 'unfiled'}</p></div>
-        <div class="kb-detail-body"><article class="source-row"><div class="source-glyph">${sourceGlyph(source)}</div><div class="source-name"><strong>${esc(source.file_path || sourceLabel(source))}</strong><small>Stored on this device</small></div><div class="source-meta">Imported locally</div><div class="confidence">Source file</div></article>${source.content_bytes > 0 && !source.course_id ? `<button class="primary-button" data-extract-source="${source.id}" style="margin-top:12px">Read with AI: extract courses &amp; deadlines</button>` : ''}</div>
+      target.innerHTML = `<div class="kb-detail-head"><div class="section-kicker">Imported source</div><h2>${esc(sourceLabel(source))}</h2><p>${esc(source.source_type)} · ${source.content_bytes > 0 ? `${Math.round(source.content_bytes / 1024)} KB` : 'local'}</p></div>
+        <div class="kb-detail-body"><article class="source-row"><div class="source-glyph">${sourceGlyph(source)}</div><div class="source-name"><strong>${esc(source.file_path || sourceLabel(source))}</strong><small>Stored on this device</small></div><div class="source-meta">Imported locally</div><div class="confidence">Source file</div></article></div>
         <p class="kb-provenance">Nothing here left your machine. Delete the source and everything J.A.R.V.I.S read from it goes with it.</p>`;
       return;
     }
   }
-  if (kind === 'assignment') {
-    const item = assignments.find((row) => row.id === id);
-    if (item) {
-      const course = courses.find((row) => row.id === item.course_id);
-      target.innerHTML = `<div class="kb-detail-head"><div class="section-kicker">Confirmed deadline</div><h2>${esc(item.title)}</h2><p>${esc(course?.name || 'No course')} · ${esc(item.category || 'Uncategorised')} · ${esc(item.due_date ? relativeDue(item.due_date) : 'No due date')}</p></div>
-        <p class="kb-provenance">You confirmed this in the review table. J.A.R.V.I.S does not move a date on its own.</p>`;
-      return;
-    }
-  }
-  const total = state.data.sources.length + state.data.courses.length;
-  target.innerHTML = `<div class="kb-detail-head"><div class="section-kicker">Transparent by design</div><h2>Everything J.A.R.V.I.S knows has a source.</h2><p>Course records and personal context stay separate, local, inspectable, and removable.</p></div>
-    <div class="kb-detail-body">${total ? '<div class="empty-state">Pick anything on the left to see where it came from.</div>' : '<div class="empty-state"><strong>J.A.R.V.I.S only knows what you add.</strong>Import a syllabus, calendar, or personal export to begin.</div>'}</div>`;
+  const total = state.data.sources.length;
+  target.innerHTML = `<div class="kb-detail-head"><div class="section-kicker">Transparent by design</div><h2>Everything J.A.R.V.I.S knows has a source.</h2><p>Desktop RAG and imported context stay local, inspectable, and removable.</p></div>
+    <div class="kb-detail-body">${total ? '<div class="empty-state">Pick anything on the left to see where it came from.</div>' : '<div class="empty-state"><strong>J.A.R.V.I.S indexes your Desktop automatically.</strong>You can also import local notes or calendar exports.</div>'}</div>`;
 }
 
 $('#kb-search').addEventListener('input', (event) => { state.kb.query = event.target.value; renderSources(); });
@@ -521,100 +467,12 @@ function renderIntegrations() {
   }));
 }
 async function importDefault(){const result=await api.importSource('calendar_file');if(result?.error)return showToast(aiError(result.error,result.detail));if(result&&!result.canceled){await load();showToast(`${result.imported} calendar item${result.imported===1?'':'s'} imported.`);}}
-$('#import-primary').addEventListener('click',importSyllabusFlow);
+$('#import-primary').addEventListener('click',()=>setView('integrations'));
 $('#source-import').addEventListener('click',()=>setView('integrations'));
 
-const AI_ERRORS={cli_not_detected:'Claude Code was not found. Pick another provider in Settings, or install Claude Code.',no_ai:'Connect an AI provider first. Taking you to Settings.',empty_text:'No readable text in that file. Scanned PDFs need selectable text.',bad_json:'The AI reply was not readable. Try the import again.',read_failed:'Could not read that file.',storage_limit:'J.A.R.V.I.S local storage is full. Remove an import before adding another.',cli_timeout:'Claude Code took too long. Try again.',cli_failed:'Claude Code returned an error.',cli_spend_limit:'Your Claude subscription hit its spend limit. Add an Anthropic API key in Settings, or raise the limit in Claude Code.',cli_not_logged_in:'Claude Code is installed but signed out. Open a terminal, run "claude", then /login, or paste an Anthropic API key in Settings.',cli_spawn_failed:'Claude Code could not start.',api_failed:'The provider returned an error.',api_refused:'The AI declined this content.',api_timeout:'The API call timed out. Try again.',api_network:'Network problem reaching the provider.',unexpected_reply:'The provider answered, but not as expected.',source_missing:'That import is no longer on file.',course_name_required:'The course needs a name.',target_not_found:'I could not find that item. Try its exact name.',incomplete_command:'I need a bit more: which item, and what date?',unknown_intent:'That request did not survive the trip. Try again.'};
+const AI_ERRORS={cli_not_detected:'Claude Code was not found. Pick another provider in Settings, or install Claude Code.',no_ai:'Connect an AI provider first. Taking you to Settings.',empty_text:'No readable text in that file.',bad_json:'The AI reply was not readable. Try again.',read_failed:'Could not read that file.',storage_limit:'J.A.R.V.I.S local storage is full. Remove an import before adding another.',cli_timeout:'Claude Code took too long. Try again.',cli_failed:'Claude Code returned an error.',cli_spend_limit:'Your Claude subscription hit its spend limit. Add an Anthropic API key in Settings, or raise the limit in Claude Code.',cli_not_logged_in:'Claude Code is installed but signed out. Open a terminal, run "claude", then /login, or paste an Anthropic API key in Settings.',cli_spawn_failed:'Claude Code could not start.',api_failed:'The provider returned an error.',api_refused:'The AI declined this content.',api_timeout:'The API call timed out. Try again.',api_network:'Network problem reaching the provider.',unexpected_reply:'The provider answered, but not as expected.',source_missing:'That import is no longer on file.',target_not_found:'I could not find that item. Try its exact name.',incomplete_command:'I need a bit more detail.',unknown_intent:'That request did not survive the trip. Try again.'};
 Object.assign(AI_ERRORS, { voice_setup_required:'Complete voice setup in J.A.R.V.I.S before recording.', capture_finalizing:'J.A.R.V.I.S is saving the last words. Please wait a moment.', companion_busy:'Finish your guide or voice question before recording.' });
 function aiError(code,detail){const base=AI_ERRORS[code]||`Request failed (${code}).`;return detail?`${base} (${String(detail).slice(0,120)})`:base;}
-
-// Multi-file import: the picker allows several syllabi at once. The first is
-// extracted immediately; the rest wait in state.importQueue and run one review
-// table at a time, so nothing is ever saved without being seen.
-async function importSyllabusFlow(givenPath){
-  const filePath=typeof givenPath==='string'&&givenPath?givenPath:null; // click handlers pass an Event here
-  const queued=(state.importQueue||[]).length;
-  showToast(filePath?`Reading ${filePath.split(/[\\/]/).pop()}…${queued?` (${queued} more after this)`:''}`:'Reading the syllabus…');
-  const result=await api.syllabusImport(filePath);
-  if(!result||result.canceled)return;
-  if(result.remaining&&result.remaining.length)state.importQueue=[...(state.importQueue||[]),...result.remaining];
-  if(result.error==='no_ai'||result.error==='cli_not_logged_in'){state.importQueue=[];state.pendingSourceId=result.sourceId||null;showToast(aiError(result.error));setView('settings');return;}
-  if(result.error){reportAiError(result);nextQueuedImport();return;}
-  openReview(result.data,result.fileName,result.sourceId);
-}
-function nextQueuedImport(){
-  const next=(state.importQueue||[]).shift();
-  if(next)importSyllabusFlow(next);
-}
-
-const reviewScrim=$('#syllabus-scrim');
-function openReview(data,fileName,sourceId){
-  state.review={sourceId,course:{...data.course},weights:data.grade_weights.map((row)=>({...row})),assignments:data.assignments.map((row)=>({...row}))};
-  $('#review-heading').textContent=`Check what J.A.R.V.I.S read from ${fileName}`;
-  $('#rev-course-name').value=state.review.course.name||'';
-  $('#rev-course-code').value=state.review.course.code||'';
-  $('#rev-course-hours').value=state.review.course.credit_hours??'';
-  $('#rev-course-term').value=state.review.course.term||'';
-  $('#rev-status').textContent='';
-  renderReviewTables();
-  reviewScrim.classList.remove('hidden');
-}
-function renderReviewTables(){
-  $('#rev-weights').innerHTML=state.review.weights.map((row,index)=>`<tr><td><input data-kind="weight" data-idx="${index}" data-field="category" value="${esc(row.category)}" /></td><td><input data-kind="weight" data-idx="${index}" data-field="weight_pct" type="number" min="0" max="100" value="${esc(row.weight_pct)}" /></td><td><button class="row-delete" data-del-weight="${index}" title="Remove">×</button></td></tr>`).join('')||'<tr><td colspan="3" class="sheet-note">No grade weights found. Add them if your syllabus lists grading percentages.</td></tr>';
-  $('#rev-assignments').innerHTML=state.review.assignments.map((row,index)=>`<tr><td><input data-kind="assignment" data-idx="${index}" data-field="title" value="${esc(row.title)}" /></td><td><input data-kind="assignment" data-idx="${index}" data-field="due_date" type="date" value="${esc(row.due_date||'')}" /></td><td><input data-kind="assignment" data-idx="${index}" data-field="category" value="${esc(row.category||'')}" list="rev-category-options" /></td><td><button class="row-delete" data-del-assignment="${index}" title="Remove">×</button></td></tr>`).join('')||'<tr><td colspan="4" class="sheet-note">No assignments found. Add the ones that matter.</td></tr>';
-  $('#rev-category-options').innerHTML=state.review.weights.map((row)=>`<option value="${esc(row.category)}"></option>`).join('');
-}
-reviewScrim.addEventListener('input',(event)=>{
-  const input=event.target; if(!input.dataset.kind)return;
-  const list=input.dataset.kind==='weight'?state.review.weights:state.review.assignments;
-  const row=list[Number(input.dataset.idx)]; if(!row)return;
-  row[input.dataset.field]=input.dataset.field==='weight_pct'?Number(input.value):input.value;
-});
-reviewScrim.addEventListener('click',(event)=>{
-  const button=event.target.closest('button'); if(!button)return;
-  if(button.id==='review-close'){reviewScrim.classList.add('hidden');nextQueuedImport();return;}
-  if(button.dataset.delWeight!=null){state.review.weights.splice(Number(button.dataset.delWeight),1);renderReviewTables();return;}
-  if(button.dataset.delAssignment!=null){state.review.assignments.splice(Number(button.dataset.delAssignment),1);renderReviewTables();return;}
-  if(button.id==='rev-add-weight'){state.review.weights.push({category:'',weight_pct:0});renderReviewTables();return;}
-  if(button.id==='rev-add-assignment'){state.review.assignments.push({title:'',due_date:null,category:null});renderReviewTables();return;}
-});
-$('#rev-confirm').addEventListener('click',async()=>{
-  const review=state.review;
-  review.course={name:$('#rev-course-name').value.trim(),code:$('#rev-course-code').value.trim()||null,credit_hours:$('#rev-course-hours').value===''?null:Number($('#rev-course-hours').value),term:$('#rev-course-term').value.trim()||null};
-  if(!review.course.name){$('#rev-status').textContent='The course needs a name.';return;}
-  const badDate=review.assignments.find((row)=>row.due_date&&!/^\d{4}-\d{2}-\d{2}$/.test(row.due_date));
-  if(badDate){$('#rev-status').textContent=`Check the date on “${badDate.title||'an assignment'}”.`;return;}
-  review.weights=review.weights.filter((row)=>row.category.trim()&&Number.isFinite(Number(row.weight_pct)));
-  review.assignments=review.assignments.filter((row)=>String(row.title||'').trim());
-  $('#rev-status').textContent='Saving…';
-  const result=await api.syllabusConfirm({sourceId:review.sourceId,course:review.course,grade_weights:review.weights,assignments:review.assignments});
-  if(result.error){$('#rev-status').textContent=aiError(result.error,result.detail);return;}
-  reviewScrim.classList.add('hidden');
-  await load();
-  showToast(`${review.course.name}: ${result.assignments} assignment${result.assignments===1?'':'s'} and ${result.weights} grade weight${result.weights===1?'':'s'} saved.`);
-  nextQueuedImport();
-});
-
-const GPA_PRESETS={'plus-minus':[[93,'A',4],[90,'A-',3.7],[87,'B+',3.3],[83,'B',3],[80,'B-',2.7],[77,'C+',2.3],[73,'C',2],[70,'C-',1.7],[67,'D+',1.3],[63,'D',1],[60,'D-',0.7],[0,'F',0]],'whole-letter':[[90,'A',4],[80,'B',3],[70,'C',2],[60,'D',1],[0,'F',0]]};
-function scaleRows(){return state.gpaScale||(state.data.preferences.gpa_scale?state.data.preferences.gpa_scale.map((r)=>({...r})):GPA_PRESETS['plus-minus'].map(([min,letter,points])=>({min,letter,points})));}
-function renderGpaScale(){
-  state.gpaScale=scaleRows();
-  $('#gpa-scale-rows').innerHTML=state.gpaScale.map((row,index)=>`<tr><td><input data-scale-idx="${index}" data-scale-field="letter" value="${esc(row.letter)}" /></td><td><input data-scale-idx="${index}" data-scale-field="min" type="number" min="0" max="100" value="${esc(row.min)}" /></td><td><input data-scale-idx="${index}" data-scale-field="points" type="number" min="0" max="5" step="0.1" value="${esc(row.points)}" /></td><td><button class="row-delete" data-scale-del="${index}">×</button></td></tr>`).join('');
-}
-$('#gpa-scale-card').addEventListener('input',(event)=>{const input=event.target;if(input.dataset.scaleIdx==null)return;const row=state.gpaScale[Number(input.dataset.scaleIdx)];if(!row)return;row[input.dataset.scaleField]=input.dataset.scaleField==='letter'?input.value:Number(input.value);});
-$('#gpa-scale-card').addEventListener('click',async(event)=>{
-  const button=event.target.closest('button'); if(!button)return;
-  if(button.dataset.scaleDel!=null){state.gpaScale.splice(Number(button.dataset.scaleDel),1);renderGpaScale();return;}
-  if(button.id==='gpa-scale-add'){state.gpaScale.push({min:0,letter:'',points:0});renderGpaScale();return;}
-  if(button.id==='gpa-scale-save'){
-    const rows=state.gpaScale.filter((r)=>String(r.letter).trim()&&Number.isFinite(Number(r.min))&&Number.isFinite(Number(r.points)));
-    if(!rows.length){$('#gpa-scale-status').textContent='Add at least one row.';return;}
-    await api.setPreference('gpa_scale',rows);
-    $('#gpa-scale-status').textContent='Saved. Projections now use this scale.';
-    await load();
-  }
-});
-$('#gpa-preset').addEventListener('change',(event)=>{const preset=GPA_PRESETS[event.target.value];if(!preset)return;state.gpaScale=preset.map(([min,letter,points])=>({min,letter,points}));renderGpaScale();event.target.value='';});
 
 // The J.A.R.V.I.S brain: any configured provider can be the main one.
 const DESKTOP_PROVIDER_META = {
@@ -1062,7 +920,6 @@ async function renderSettings(){
   renderAiState();
   renderCompanionAiState();
   renderVoiceState();
-  renderGpaScale();
   renderStorage();
   renderGeneralControls();
   renderSettingsFile();
@@ -1431,162 +1288,38 @@ $('#sync-delete').addEventListener('click', async () => {
   renderSyncState();
 });
 
-async function renderEmail() {
-  renderEmailAccounts(); // Gmail works with no connection, so this always renders
-  const config = await api.authConfig();
-  const status = $('#outlook-status');
-  const connectBtn = $('#outlook-connect');
-  const refreshBtn = $('#outlook-refresh-style');
-  if (!config.outlook) {
-    status.textContent = 'Live Outlook connection is coming soon. The professor email drafter below works today: it writes locally and you copy the draft out.';
-    connectBtn.textContent = 'Coming soon';
-    connectBtn.disabled = true;
-    return;
-  }
-  const result = await api.outlookStatus();
-  if (result.connected) {
-    status.textContent = `Connected as ${result.email || 'your Outlook account'}.`;
-    connectBtn.textContent = 'Disconnect';
-    refreshBtn.disabled = false;
-    const profile = await api.styleProfile();
-    $('#style-summary').innerHTML = profile && profile.ready
-      ? `<strong>Email style ready.</strong> ${profile.exemplars || 0} exemplars, formality ${profile.formality || 'auto'}, avg sentence ${profile.avgSentenceWords || '—'} words.`
-      : 'No style profile yet. Click "Refresh writing style" to pull your last ~50 sent emails and build a local fingerprint.';
-  } else {
-    status.textContent = 'Not connected. Connect Outlook to read your sent mail and send drafts you approve.';
-    connectBtn.textContent = 'Connect Outlook';
-    refreshBtn.disabled = true;
-    $('#style-summary').textContent = '';
-  }
-  $('#draft-course').innerHTML = state.data.courses.length
-    ? state.data.courses.map((c) => `<option value="${c.id}">${esc(c.name)}${c.code ? ' (' + esc(c.code) + ')' : ''}</option>`).join('')
-    : '<option value="">Add a course first</option>';
-}
-$('#outlook-connect').addEventListener('click', async () => {
-  const disconnecting = $('#outlook-connect').textContent.includes('Disconnect');
-  if (!disconnecting) $('#outlook-status').textContent = 'Waiting for the sign-in window…';
-  const result = disconnecting ? await api.outlookDisconnect() : await api.outlookConnect(false);
-  if (result.error) {
-    $('#outlook-status').textContent = aiError(result.error, result.detail);
-    if (result.needsAdminConsent) $('#outlook-note').textContent = 'Many universities block third-party mail access until IT approves the app. You can request approval from that screen, or connect a personal Microsoft account. Either way, the drafter below works right now and the Copy button puts the email on your clipboard.';
-    return showToast(result.needsAdminConsent ? 'Your school needs to approve mail access.' : aiError(result.error, result.detail));
-  }
-  showToast(result.connected ? 'Outlook connected (read-only).' : 'Outlook disconnected.');
-  renderEmail();
-});
-$('#outlook-refresh-style').addEventListener('click', async () => {
-  $('#draft-status').textContent = 'Reading your sent mail…';
-  const result = await api.styleRefresh();
-  $('#draft-status').textContent = '';
-  if (result.error) return showToast(result.error);
-  showToast(`Style profile updated from ${result.count || 0} sent emails.`);
-  renderEmail();
-});
-$('#draft-generate').addEventListener('click', async () => {
-  const courseId = $('#draft-course').value;
-  const course = state.data.courses.find((c) => String(c.id) === String(courseId));
-  const request = {
-    course_name: course?.name || '',
-    course_code: course?.code || '',
-    professor_name: $('#draft-prof-name').value.trim(),
-    professor_email: $('#draft-prof-email').value.trim(),
-    preferred_address: $('#draft-pref-name').value.trim(),
-    section: $('#draft-section').value.trim(),
-    help_type: $('#draft-help-type').value,
-    student_name: $('#draft-student-name').value.trim(),
-    excuse: $('#draft-excuse').value.trim(),
-    notes: $('#draft-notes').value.trim(),
-  };
-  if (!request.professor_email) return showToast('Add the professor email.');
-  $('#draft-status').textContent = 'Drafting…';
-  const result = await api.draftProfessorEmail(request);
-  $('#draft-status').textContent = '';
-  if (result.error) return showToast(result.error);
-  $('#draft-body').value = result.draft;
-  $('#draft-output').classList.remove('hidden');
-});
-$('#draft-copy').addEventListener('click', () => {
-  navigator.clipboard.writeText($('#draft-body').value);
-  showToast('Draft copied.');
-});
-// ---- Your sending addresses (Gmail needs no OAuth; the account picker is
-// what keeps two university addresses from being confused for each other) ----
-function emailAccounts(){const v=state.data.preferences?.email_accounts;return Array.isArray(v)?v:[];}
-function defaultAccount(){const list=emailAccounts();const d=state.data.preferences?.email_default;return list.includes(d)?d:(list[0]||'');}
-function renderEmailAccounts(){
-  const list=$('#email-account-list'); if(!list)return;
-  const accounts=emailAccounts(), def=defaultAccount();
-  list.innerHTML=accounts.length?accounts.map((a)=>`<div class="email-account${a===def?' default':''}"><span>${esc(a)}</span><div>${a===def?'<em>Default</em>':`<button class="text-button" data-account-default="${esc(a)}">Make default</button>`}<button class="row-delete" data-account-remove="${esc(a)}" title="Remove">×</button></div></div>`).join(''):'<div class="empty-state">No addresses yet. Add the one you email professors from.</div>';
-  renderDraftFrom();
-}
-function renderDraftFrom(){
-  const sel=$('#draft-from'); if(!sel)return;
-  const accounts=emailAccounts(), def=defaultAccount();
-  const wrap=sel.closest('.draft-from');
-  if(wrap) wrap.classList.toggle('hidden',accounts.length<2);
-  sel.innerHTML=accounts.length?accounts.map((a)=>`<option value="${esc(a)}"${a===def?' selected':''}>${esc(a)}</option>`).join(''):'<option value="">No address saved</option>';
-}
-async function saveAccounts(list,def){
-  await api.setPreference('email_accounts',list);
-  if(def!==undefined) await api.setPreference('email_default',def);
-  state.data=await api.getState();
-  renderEmailAccounts();
-}
-$('#email-account-save')?.addEventListener('click',async()=>{
-  const input=$('#email-account-input'); const value=(input.value||'').trim().toLowerCase();
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))return showToast('That does not look like an email address.');
-  const list=emailAccounts();
-  if(list.includes(value))return showToast('That address is already saved.');
-  input.value='';
-  await saveAccounts([...list,value],list.length?undefined:value);
-  showToast('Address saved.');
-});
-$('#email-account-input')?.addEventListener('keydown',(e)=>{if(e.key==='Enter')$('#email-account-save').click();});
-$('#email-account-list')?.addEventListener('click',async(e)=>{
-  const b=e.target.closest('button'); if(!b)return;
-  if(b.dataset.accountDefault){await saveAccounts(emailAccounts(),b.dataset.accountDefault);showToast('Default address updated.');return;}
-  if(b.dataset.accountRemove){
-    const next=emailAccounts().filter((a)=>a!==b.dataset.accountRemove);
-    await saveAccounts(next,next.includes(defaultAccount())?undefined:(next[0]||''));
-    showToast('Address removed.');
-  }
-});
-
-$('#draft-gmail').addEventListener('click', async () => {
-  const raw = $('#draft-body').value;
-  const to = $('#draft-prof-email').value.trim();
-  if (!to) return showToast('Add the professor email first.');
-  const from = $('#draft-from')?.value || defaultAccount();
-  const subjectLine = raw.split('\n').find((l) => l.toLowerCase().startsWith('subject:'));
-  const subject = subjectLine ? subjectLine.replace(/^subject:\s*/i, '').trim() : 'Email from your student';
-  const body = raw.split('\n').filter((l) => !l.toLowerCase().startsWith('subject:')).join('\n').trim();
-  const result = await api.gmailCompose({ to, subject, body, from });
-  if (result?.error) return showToast(result.error);
-  showToast(from ? `Draft opened in Gmail as ${from}. Review and send there.` : 'Draft opened in Gmail. Review and send from there.');
-});
-$('#draft-send').addEventListener('click', async () => {
-  const body = $('#draft-body').value;
-  const professorEmail = $('#draft-prof-email').value.trim();
-  const subject = body.split('\n').find((l) => l.toLowerCase().startsWith('subject:'));
-  const subjectText = subject ? subject.replace(/^subject:\s*/i, '') : 'Email from your student';
-  if (!professorEmail) return showToast('Add the professor email before sending.');
-  if (!confirm('Send this email to ' + professorEmail + ' via your Outlook? You are approving this send.')) return;
-  const result = await api.outlookSend({ to: professorEmail, subject: subjectText, body });
-  if (result.needsSendScope) {
-    if (confirm('This Outlook connection is read-only. Reconnect and also ask for permission to send?')) {
-      const reconnect = await api.outlookConnect(true);
-      if (reconnect.error) return showToast(reconnect.error);
-      showToast('Reconnected with sending. Press send again.');
-      renderEmail();
-    }
-    return;
-  }
-  if (result.error) return showToast(result.error);
-  showToast('Email sent via Outlook. Check your Sent folder.');
-  $('#draft-output').classList.add('hidden');
-});
-
 const askInput=$('#ask-input'),askAnswer=$('#ask-answer');
+const agentAbortBtn=$('#agent-abort-btn');
+const agentConfirmBar=$('#agent-confirm-bar');
+
+$('#agent-mode-toggle')?.addEventListener('click',async()=>{
+  const next=(state.data.agent?.mode==='actuate')?'guide':'actuate';
+  await api.setPreference('agent_mode',next);
+  state.data.agent={...(state.data.agent||{}),mode:next};
+  const btn=$('#agent-mode-toggle');
+  if(btn)btn.textContent=`Mode: ${next==='actuate'?'Actuate':'Guide'}`;
+  showToast(next==='actuate'?'Agent Mode: Actuate (high-risk actions still ask confirmation).':'Agent Mode: Guide (read-only overlay).');
+});
+
+agentAbortBtn?.addEventListener('click',async()=>{
+  await api.agentAbort?.('user_button');
+  agentAbortBtn.classList.add('hidden');
+  showToast('Agent run aborted.');
+});
+
+api.onAgentState?.(({state:agentState})=>{
+  if(!agentAbortBtn)return;
+  const active=agentState&&agentState!=='IDLE';
+  agentAbortBtn.classList.toggle('hidden',!active);
+});
+
+api.onAgentConfirm?.((req)=>{
+  if(!agentConfirmBar||!req)return;
+  agentConfirmBar.innerHTML=`<strong>Confirm agent action:</strong> ${esc(req.tool)} (${esc(req.risk||'high')} risk)<small>${esc(JSON.stringify(req.args||{}))}</small><div class="proposal-actions"><button id="agent-confirm-yes" class="primary-button">Approve</button><button id="agent-confirm-no" class="quiet-button">Deny</button></div>`;
+  agentConfirmBar.classList.remove('hidden');
+  $('#agent-confirm-yes').onclick=async()=>{agentConfirmBar.classList.add('hidden');await api.agentConfirm?.(req.id,true);};
+  $('#agent-confirm-no').onclick=async()=>{agentConfirmBar.classList.add('hidden');await api.agentConfirm?.(req.id,false);};
+});
 api.onDesktopTour?.(()=>{beginCoach();});
 $('#hero-nodes').addEventListener('click',(event)=>{const node=event.target.closest('[data-go]');if(node)setView(node.dataset.go);});
 document.addEventListener('keydown',(event)=>{
@@ -1602,37 +1335,16 @@ async function submitGlobalAsk(){
   if(guideAnswer(text,globalAnswer))return;
   state.busy=true;renderHero();
   try{
-    const result=await api.assistantParse(text);
-    if(result.error||!result.proposal||!result.proposal.needs_confirm){await answerWithAi(result?.proposal?.command?.question||text,globalAnswer,Boolean(result.error));return;}
-    state.proposal=result.proposal;setView('today');renderProposal();
+    await answerWithAi(text,globalAnswer,false);
   }finally{state.busy=false;renderHero();}
 }
 $('#global-ask-go').addEventListener('click',submitGlobalAsk);
 $('#global-ask').addEventListener('keydown',(event)=>{if(event.key==='Enter')submitGlobalAsk();if(event.key==='Escape')globalAnswer.classList.add('hidden');});
 document.addEventListener('click',(event)=>{if(!globalAnswer.classList.contains('hidden')&&!event.target.closest('#global-answer,.topbar-ask'))globalAnswer.classList.add('hidden');});
 
-// Email: let J.A.R.V.I.S fill the form from what it already knows.
-$('#draft-fill')?.addEventListener('click',async()=>{
-  const courseId=Number($('#draft-course').value)||state.data.courses[0]?.id;
-  const course=state.data.courses.find((c)=>c.id===courseId);
-  if(!course){showToast('Add a course first, then J.A.R.V.I.S can fill this.');return;}
-  if(course.code&&!$('#draft-section').value)$('#draft-section').value=course.code;
-  const syllabus=state.data.sources.find((src)=>src.source_type==='syllabus'&&src.course_id===courseId);
-  // Imported text lives in a file now, not in the sources row. Without this
-  // fetch the regexes below always ran on an empty string and the drafter
-  // claimed the syllabus had nothing in it, even with one imported.
-  const text=syllabus ? (await api.sourceText(syllabus.id)) || '' : '';
-  if(!$('#draft-prof-name').value){const m=text.match(/(?:professor|instructor|prof\.?|dr\.?)[:\s]+([A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+){0,2})/i);if(m)$('#draft-prof-name').value=m[1].trim();}
-  if(!$('#draft-prof-email').value){const m=text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(?:edu|org|com)/);if(m)$('#draft-prof-email').value=m[0];}
-  if(!$('#draft-pref-name').value&&$('#draft-prof-name').value)$('#draft-pref-name').value='Professor '+$('#draft-prof-name').value.split(' ').slice(-1)[0];
-  if(!$('#draft-student-name').value&&state.data.preferences.student_name)$('#draft-student-name').value=state.data.preferences.student_name;
-  const filled=['#draft-section','#draft-prof-name','#draft-prof-email','#draft-pref-name'].filter((sel)=>$(sel).value).length;
-  showToast(filled?`Filled ${filled} field${filled===1?'':'s'} from your syllabus and settings. Check them before drafting.`:'Nothing in the syllabus to pull from yet. Import one and try again.');
-});
-
 const APP_GUIDE=[
-  {match:/syllab|import.*(course|class|pdf)|upload.*(syllab|pdf)/,go:'semester',label:'Open Semester',answer:'Import a syllabus from the Import button up top or the Semester view. J.A.R.V.I.S reads it with your AI, then shows every extracted course, weight, and deadline in a review table. Nothing is saved until you confirm it.'},
-  {match:/where.*(map|graph|brain)|mind ?map|constellation/,go:'brain',label:'Open the Map',answer:'The Map is item 02 in the rail. Every course, source, and open task is a node you can drag; scroll to zoom around your cursor, drag the canvas to pan, and Center map reframes everything.'},
+  {match:/rag|desktop|index|project/,go:'sources',label:'Open Knowledge',answer:'J.A.R.V.I.S automatically indexes your Desktop and project folders locally (skipping node_modules, .git, binaries, and .env secrets) so every answer knows your personal context.'},
+  {match:/where.*(map|graph|brain)|mind ?map|constellation/,go:'brain',label:'Open the Map',answer:'The Map is item 02 in the rail. Every task and source is a node you can drag; scroll to zoom around your cursor, drag the canvas to pan, and Center map reframes everything.'},
   {match:/turn off|remove|disable|get rid.*(companion|knot|overlay)|companion.*(off|remove)/,go:'companion',label:'Open Knot settings',answer:'Turn off Companion, on the Knot > Companion pane, removes it completely: capture stops, the overlay closes, and the hotkeys go back to your system. It stays off across restarts until you press Turn on Companion in the same place.'},
   {match:/close|quit|exit|background|still running|stays open/,go:'companion',label:'Open Knot settings',answer:'Closing the dashboard leaves the Companion running on your desktop with every hotkey live, the same way it works after a restart. The tray icon reopens the dashboard or quits J.A.R.V.I.S entirely, and Turn off Companion on this pane removes the overlay for good.'},
   {match:/stealth|invisible|hide.*(companion|overlay|knot)/,go:'companion',label:'Open Knot settings',answer:`${MOD}+Shift+Space hides the whole Companion, ${MOD}+Shift+X stops listening and vanishes. The Knot mark alone can be hidden or shown from this pane, and this pane is always the way back.`},
@@ -1675,22 +1387,23 @@ async function answerWithAi(query,target,skipAi){
 function answerLocally(query,target){
   target=target||askAnswer;
   if(guideAnswer(query,target))return;
-  const q=String(query||'').toLowerCase(),next=state.data.ranked[0];
-  if(/gpa|grade/.test(q))target.textContent=state.data.gpa.overall==null?'Add grading weights first. J.A.R.V.I.S will not guess your GPA.':`Your current projection is ${state.data.gpa.overall.toFixed(2)}.`;
-  else if(/calendar|when|due|today/.test(q)){
-    const rk=state.data.ranked||[],dd=(r)=>dayDistance(r.due_date);
-    const today=rk.filter((r)=>dd(r)===0),overdue=rk.filter((r)=>dd(r)!==null&&dd(r)<0),upcoming=rk.filter((r)=>dd(r)!==null&&dd(r)>0);
+  const q=String(query||'').toLowerCase();
+  const tasks=(state.data.tasks||[]).filter((t)=>!t.done);
+  if(/calendar|when|due|today/.test(q)){
+    const today=tasks.filter((t)=>t.due_date&&dayDistance(t.due_date)===0);
+    const overdue=tasks.filter((t)=>t.due_date&&dayDistance(t.due_date)<0);
+    const upcoming=tasks.filter((t)=>t.due_date&&dayDistance(t.due_date)>0);
     if(/today/.test(q)){
       target.textContent=today.length
-        ?`Due today: ${today.map((r)=>r.title).join(', ')}.`
-        :`Nothing is actually due today.${overdue.length?` ${overdue.length} overdue item${overdue.length===1?' still needs':'s still need'} attention, starting with ${overdue[0].title}.`:''}${upcoming.length?` Next up: ${upcoming[0].title}, ${relativeDue(upcoming[0].due_date).toLowerCase()}.`:''}`;
+        ?`Due today: ${today.map((t)=>t.title).join(', ')}.`
+        :`Nothing is due today.${overdue.length?` ${overdue.length} overdue task${overdue.length===1?'':'s'} need attention.`:''}${upcoming.length?` Next up: ${upcoming[0].title}.`:''}`;
     }else{
-      const first=upcoming[0]||today[0]||rk[0];
-      target.textContent=first?`${first.title} is ${relativeDue(first.due_date).toLowerCase()}. Open Calendar for the full month.`:'There are no confirmed deadlines yet.';
+      const first=upcoming[0]||today[0]||tasks[0];
+      target.textContent=first?`${first.title} is ${relativeDue(first.due_date).toLowerCase()}.`:'No open tasks yet.';
     }
   }
   else if(/automate|repeat/.test(q))target.textContent=state.data.repeated_signals.length?`I found ${state.data.repeated_signals.length} repeated pattern. Open Automations to approve it.`:'I need to see a similar task twice before I suggest a rule.';
-  else target.textContent=next?`Start with ${next.title}. ${next.reason}`:'Import one real syllabus or add one smart task and I can give you a grounded next move.';
+  else target.textContent=tasks[0]?`Start with ${tasks[0].title}.`:'Ask J.A.R.V.I.S about your Desktop projects or add a smart task to begin.';
   target.classList.remove('hidden');
 }
 
@@ -2348,55 +2061,19 @@ function showVaultPreview(sessionId, preview){
 }
 $('#vault-cancel')?.addEventListener('click',()=>$('#vault-scrim').classList.add('hidden'));
 
-function renderInbox(){
-  const box=$('#inbox-brief'); if(!box)return;
-  if(!state.outlook?.connected){box.innerHTML='<div class="empty-state">Connect Outlook on the Email page to see what needs a reply. <button class="text-button" data-goto-email>Open Email</button></div>';return;}
-  if(state.inbox?.error){box.innerHTML='<div class="empty-state">Could not reach your inbox just now.</div>';return;}
-  const messages=state.inbox?.messages||[];
-  box.innerHTML=messages.length?messages.map((m)=>`<div class="inbox-row${m.unread?' unread':''}"><div><strong>${esc(m.from_name)}</strong><small>${esc(m.subject)} · ${esc(m.preview)}</small></div><span class="feed-time">${relativeTime(m.received_at)}</span></div>`).join(''):'<div class="empty-state">Inbox is quiet.</div>';
-}
-
 async function submitToJarvis(text){
   state.busy=true;renderHero();
   try{
-    const result=await api.assistantParse(text);
-    if(result.error==='no_ai'||result.error==='cli_not_logged_in'){answerLocally(text);showToast(aiError(result.error));return;}
-    if(result.error){reportAiError(result);return;}
-    const proposal=result.proposal;
-    if(!proposal.needs_confirm){await answerWithAi(proposal.command.question||text,askAnswer);return;}
-    state.proposal=proposal;renderProposal();
+    await answerWithAi(text,askAnswer,false);
+    await load();
   }finally{state.busy=false;renderHero();}
 }
 
-const HELP_TYPE_OPTIONS=[['extension','Extension'],['missing-attendance','Missed class'],['grade-question','Grade question'],['office-hours','Office hours'],['concept-help','Concept help'],['other','Something else']];
 function renderProposal(){
   const p=state.proposal; const box=$('#nus-proposal');
   if(!p){box.classList.add('hidden');box.innerHTML='';return;}
-  if(p.command.intent==='draft_email'){renderEmailWizard(box,p);return;}
-  const target=p.resolved.target?`<small>Matched: "${esc(p.resolved.target.title)}"${p.resolved.target.course_name?` in ${esc(p.resolved.target.course_name)}`:''}</small>`:'';
-  const notes=(p.notes||[]).map((n)=>`<small>${esc(n)}</small>`).join('');
-  box.innerHTML=`<strong>J.A.R.V.I.S wants to:</strong> ${esc(p.command.summary_for_user)}${target}${notes}<div class="proposal-actions"><button id="proposal-confirm" class="primary-button">Confirm</button><button id="proposal-cancel" class="quiet-button">Cancel</button></div>`;
+  box.innerHTML=`<strong>J.A.R.V.I.S wants to:</strong> ${esc(p.command?.summary_for_user||'')}<div class="proposal-actions"><button id="proposal-confirm" class="primary-button">Confirm</button><button id="proposal-cancel" class="quiet-button">Cancel</button></div>`;
   box.classList.remove('hidden');
-}
-// Email requests get a short guided conversation: pick the kind of help, pick
-// the course, then J.A.R.V.I.S opens the drafter, fills it from the syllabus, and
-// writes the draft. Sending stays a human click.
-function renderEmailWizard(box,p){
-  const c=p.command;
-  let body=`<strong>J.A.R.V.I.S wants to:</strong> ${esc(c.summary_for_user)}`;
-  if(!c.help_type){
-    body+=`<small>What kind of help is this email asking for?</small><div class="proposal-actions wizard">${HELP_TYPE_OPTIONS.map(([v,l])=>`<button class="quiet-button" data-wiz-help="${v}">${l}</button>`).join('')}</div>`;
-  }else if(!p.resolved.course_id&&!p.resolved.course_picked&&state.data.courses.length){
-    body+=`<small>Which course is it for?</small><div class="proposal-actions wizard">${state.data.courses.slice(0,6).map((co)=>`<button class="quiet-button" data-wiz-course="${co.id}">${esc(co.code||co.name)}</button>`).join('')}<button class="quiet-button" data-wiz-course="none">No course</button></div>`;
-  }else if(emailAccounts().length>1&&!p.resolved.from){
-    body+=`<small>Which of your addresses should it come from?</small><div class="proposal-actions wizard">${emailAccounts().map((a)=>`<button class="quiet-button" data-wiz-from="${esc(a)}">${esc(a)}</button>`).join('')}</div>`;
-  }else{
-    const label=HELP_TYPE_OPTIONS.find(([v])=>v===c.help_type)?.[1]||'Email';
-    const course=state.data.courses.find((co)=>co.id===p.resolved.course_id);
-    const from=p.resolved.from||defaultAccount();
-    body+=`<small>${esc(label)}${course?` for ${esc(course.code||course.name)}`:''}${from?`, from ${esc(from)}`:''}. I will open the drafter, fill what your syllabus knows, and write the draft. You review and press send (Outlook or Gmail).</small><div class="proposal-actions"><button id="proposal-confirm" class="primary-button">Draft it</button><button id="proposal-cancel" class="quiet-button">Cancel</button></div>`;
-  }
-  box.innerHTML=body; box.classList.remove('hidden');
 }
 // After the wizard lands on the Email view: fill from the syllabus, and if the
 // professor's address was found, generate the draft immediately.

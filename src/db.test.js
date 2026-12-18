@@ -7,7 +7,6 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { open, api } = require('./db');
-const { rankToday, projectCourse, overallGpa } = require('./logic');
 
 let courseId, wExams, wHw, hwId;
 
@@ -25,27 +24,6 @@ before(async () => {
 test('courses and assignments persist', () => {
   assert.equal(api.listCourses().length, 1);
   assert.equal(api.listAssignments(courseId).length, 2);
-});
-
-test('ranking puts the heavy pending exam first, with its reason', () => {
-  const ranked = rankToday(
-    api.listAssignments(courseId).filter((a) => a.status === 'pending').map((a) => ({
-      title: a.title, due_date: a.due_date, weight_pct: 60, course_name: 'MATH 2418',
-    })),
-    new Date('2026-08-06T12:00:00')
-  );
-  assert.equal(ranked[0].title, 'Exam 1');
-  assert.match(ranked[0].reason, /60%/);
-});
-
-test('GPA projection splits known and assumed weight', () => {
-  // HW graded 95 (40%), exams assumed 90 (60%) -> 38 + 54 = 92 -> A-
-  const proj = projectCourse(api.listGradeWeights(courseId), api.listAssignments(courseId));
-  assert.ok(Math.abs(proj.projected_pct - 92) < 0.01, `projected 92, got ${proj.projected_pct}`);
-  assert.equal(proj.letter, 'A-');
-  assert.equal(proj.known_weight, 40);
-  assert.equal(proj.assumed_weight, 60);
-  assert.equal(overallGpa([{ credit_hours: 4, points: proj.points }]), 3.7);
 });
 
 test('a reminder fires exactly once', () => {

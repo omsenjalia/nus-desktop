@@ -30,8 +30,8 @@ test('Knot groups the Companion and its History; Connections owns the wiring', (
   assert.match(block, /label: 'Knot'[\s\S]*?\['history', 'History'\]/);
   assert.match(block, /label: 'Connections'[\s\S]*?\['integrations', 'Integrations'\]/);
   assert.ok(!/label: 'Jarvis'/.test(block), 'the rail no longer says Jarvis');
-  assert.match(block, /\{ view: 'email', label: 'Email' \}/, 'Email is its own top-level rail item');
-  assert.ok(!/children:[^\]]*'email'/.test(block), 'Email is not buried in a children array');
+  assert.ok(!/view: 'semester'/.test(block), 'Semester tab is removed');
+  assert.ok(!/view: 'email'/.test(block), 'Email tab is removed');
   assert.match(indexHtml, /id="view-history"/);
   assert.match(indexHtml, /id="view-companion"/);
 });
@@ -58,7 +58,9 @@ test('Ask Nūs works from every view and knows the app guide', () => {
   assert.match(indexHtml, /id="global-ask"/);
   assert.match(appJs, /const APP_GUIDE=\[/);
   assert.match(appJs, /function guideAnswer/);
-  assert.match(indexHtml, /id="draft-fill"/, 'email has Ask Nūs to fill');
+  assert.match(indexHtml, /id="agent-mode-toggle"/, 'Agent Mode toggle exists');
+  assert.match(indexHtml, /id="agent-abort-btn"/, 'Agent Kill Switch abort button exists');
+  assert.match(indexHtml, /id="rag-pulse"/, 'Desktop RAG pulse exists');
 });
 
 test('the old sub-nav pill row is gone, replaced by inline rail children', () => {
@@ -225,9 +227,6 @@ test('Gmail works with no connection and never guesses the sending address', () 
   const mainJs = read('src/main.js');
   assert.match(mainJs, /'mail:gmail-compose'/);
   assert.match(mainJs, /authuser=/, 'the compose is pinned to the chosen account');
-  assert.match(indexHtml, /id="email-account-list"/, 'addresses are managed in the Email tab');
-  assert.match(indexHtml, /id="draft-from"/, 'the draft says which address it sends from');
-  assert.match(appJs, /data-wiz-from=/, 'the Ask wizard offers the saved addresses');
 });
 
 test('the constellation repaints when the DOM is empty, cache or not', () => {
@@ -360,10 +359,7 @@ test('the renderer never reads source.raw_text, which listSources no longer retu
 
   assert.ok(!/source\.raw_text|syllabus\?\.raw_text/.test(appJs),
     'the renderer reads no raw_text off a source row');
-  assert.match(appJs, /source\.content_bytes > 0/, 'the extract button gates on content_bytes');
-
-  // The drafter needs the real text, so the accessor has to be reachable.
+  assert.match(appJs, /source\.content_bytes > 0/, 'source detail gates on content_bytes');
   assert.match(read('src/preload.js'), /sourceText: \(id\)/, 'preload exposes sourceText');
   assert.match(read('src/main.js'), /'sources:text'/, 'main handles sources:text');
-  assert.match(appJs, /await api\.sourceText\(/, 'the drafter fetches the text');
 });
