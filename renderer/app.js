@@ -294,17 +294,16 @@ function renderTodo(){
   $('#todo-open').onclick=()=>setView('tasks');
 }
 
-// Connections cards: email, automations, integrations, live and clickable.
+// Connections cards: RAG, automations, integrations, live and clickable.
 function renderConnections(){
   const host=$('#connections-row'); if(!host)return;
-  const outlook=state.outlook?.connected;
+  const rag=state.data.rag||{files:0,watching:false};
   const gcal=(state.data.gcal_events||[]).length>0||state.data.integrations.some((i)=>i.provider==='google_calendar'&&i.status==='connected');
-  const inboxCount=(state.inbox||[]).length;
   const autos=state.data.automations.filter((a)=>a.enabled).length;
   const cards=[
-    {go:'email',kicker:'Email',line:outlook?(inboxCount?`${inboxCount} worth attention`:'Inbox quiet'):'Connect Outlook',on:Boolean(outlook)},
+    {go:'sources',kicker:'Desktop RAG',line:rag.files?`${rag.files} file${rag.files===1?'':'s'} indexed`:'Indexing Desktop',on:Boolean(rag.files)},
     {go:'automations',kicker:'Automations',line:autos?`${autos} active rule${autos===1?'':'s'}`:'No rules yet',on:autos>0},
-    {go:'integrations',kicker:'Integrations',line:[outlook?'Outlook':null,gcal?'Calendar':null].filter(Boolean).join(' · ')||'Nothing wired',on:Boolean(outlook||gcal)},
+    {go:'integrations',kicker:'Integrations',line:gcal?'Calendar':'Nothing wired',on:Boolean(gcal)},
   ];
   host.innerHTML=cards.map((card)=>`<button type="button" class="conn-card${card.on?' on':''}" data-go="${card.go}"><span class="conn-dot"></span><div><div class="section-kicker">${card.kicker}</div><strong>${esc(card.line)}</strong></div></button>`).join('');
   host.querySelectorAll('[data-go]').forEach((button)=>button.addEventListener('click',()=>setView(button.dataset.go)));
@@ -685,22 +684,14 @@ $('#automation-save').addEventListener('click',async()=>{
   automationScrim.classList.add('hidden');await load();showToast('Local automation approved.');
 });
 
-function courseStatus(course){
-  const pending=state.data.assignments.filter((item)=>item.course_id===course.id&&item.status==='pending');
-  const soonest=pending.map((item)=>dayDistance(item.due_date)).filter((days)=>days!==null).sort((a,b)=>a-b)[0];
-  if(soonest===undefined)return['clear','ok'];
-  if(soonest<0)return['overdue','risk'];
-  if(soonest<=2)return['at risk','risk'];
-  return['on track','ok'];
-}
 function renderBrain() {
   const stage=$('#brain-stage'); if(!stage)return;
   let shouldFitViewport=false;
   const nodes=[]; const edges=[];
-  nodes.push({id:'nus',type:'core',label:'J.A.R.V.I.S',meta:'Semester intelligence',status:state.data.courses.length?'live':'empty',tone:'ok'});
-  state.data.courses.forEach((course,index)=>{const[status,tone]=courseStatus(course);nodes.push({id:`c${course.id}`,type:'course',label:course.name,meta:course.code||'Course',status,tone});edges.push(['nus',`c${course.id}`]);});
-  state.data.sources.slice(0,8).forEach((source,index)=>{const id=`s${source.id}`;nodes.push({id,type:'source',label:source.title||'Imported source',meta:source.source_type,status:'imported',tone:'ok'});const courseId=source.course_id?`c${source.course_id}`:'nus';edges.push([courseId,id]);});
-  state.data.tasks.filter((task)=>!task.done).slice(0,12).forEach((task,index)=>{const id=`t${task.id}`;const days=dayDistance(task.due_date);nodes.push({id,type:'task',label:task.title,meta:task.due_date?relativeDue(task.due_date):'Open task',status:days!==null&&days<=2?'due soon':'open',tone:days!==null&&days<=2?'risk':'ok'});const course=state.data.courses.find((item)=>item.name===task.course_name);edges.push([course?`c${course.id}`:'nus',id]);});
+  const ragFiles=(state.data.rag&&state.data.rag.files)||0;
+  nodes.push({id:'nus',type:'core',label:'J.A.R.V.I.S',meta:'Agentic assistant',status:(state.data.tasks.length||ragFiles)?'live':'empty',tone:'ok'});
+  (state.data.sources||[]).slice(0,8).forEach((source)=>{const id=`s${source.id}`;nodes.push({id,type:'source',label:source.title||'Imported source',meta:source.source_type,status:'imported',tone:'ok'});edges.push(['nus',id]);});
+  (state.data.tasks||[]).filter((task)=>!task.done).slice(0,12).forEach((task)=>{const id=`t${task.id}`;const days=dayDistance(task.due_date);nodes.push({id,type:'task',label:task.title,meta:task.due_date?relativeDue(task.due_date):'Open task',status:days!==null&&days<=2?'due soon':'open',tone:days!==null&&days<=2?'risk':'ok'});edges.push(['nus',id]);});
   const STOPWORDS=new Set(['the','and','for','with','from','into','your','this','that','week','weekly','chapter','exam','homework','assignment','review','study','notes','file','import','course']);
   const nodeTokens=(node)=>new Set(String(node.label).toLowerCase().split(/[^a-z0-9]+/).filter((w)=>w.length>3&&!STOPWORDS.has(w)));
   const structural=new Set(edges.map(([a,b])=>`${a}|${b}`).concat(edges.map(([a,b])=>`${b}|${a}`)));
@@ -1457,11 +1448,10 @@ function seedHeroStars(){
 }
 function constellationItems(){
   const risky=(due)=>{const d=dayDistance(due);return d!==null&&d<=2;};
-  const courses=state.data.courses.slice(0,3).map((course)=>{const[,tone]=courseStatus(course);return{kind:'course',label:course.code||course.name,attention:tone==='risk',go:'semester'};});
-  const sources=state.data.sources.slice(0,2).map((source)=>({kind:'source',label:source.title||'Source',attention:false,go:'sources'}));
-  const tasks=state.data.tasks.filter((task)=>!task.done).slice(0,2).map((task)=>({kind:'task',label:task.title,attention:risky(task.due_date),go:'tasks'}));
-  const items=[...courses,...sources,...tasks].slice(0,7);
-  if(!items.length)items.push({kind:'source',label:'Import a syllabus',attention:false,go:'semester'});
+  const sources=(state.data.sources||[]).slice(0,3).map((source)=>({kind:'source',label:source.title||'Source',attention:false,go:'sources'}));
+  const tasks=(state.data.tasks||[]).filter((task)=>!task.done).slice(0,4).map((task)=>({kind:'task',label:task.title,attention:risky(task.due_date),go:'tasks'}));
+  const items=[...sources,...tasks].slice(0,7);
+  if(!items.length)items.push({kind:'source',label:'Desktop RAG',attention:false,go:'sources'});
   // Live thinking traces: files J.A.R.V.I.S is reading right now join the sky as
   // short-lived gold stars, displacing the tail so the total stays at 7.
   const traces=voiceTraces.slice(-3);
@@ -1556,14 +1546,12 @@ function renderHero(){
   renderConstellation();
   if(heroKnot3d)heroKnot3d.setState(knotSpeaking&&!voiceKnot?'speaking':knotState);
   const bubbles=[];
-  const syllabusCourses=state.data.sources.filter((s)=>s.source_type==='syllabus'&&s.course_id).map((s)=>state.data.courses.find((c)=>c.id===s.course_id)?.name).filter(Boolean);
-  if(syllabusCourses.length)bubbles.push(`${syllabusCourses[0]} syllabus`);
+  const ragFiles=(state.data.rag&&state.data.rag.files)||0;
+  if(ragFiles)bubbles.push(`${ragFiles} Desktop file${ragFiles===1?'':'s'} indexed`);
   if((state.data.gcal_events||[]).length||state.data.integrations.some((i)=>i.provider==='calendar_file'&&i.status==='connected'))bubbles.push('Calendar synced');
-  if(state.outlook?.connected)bubbles.push('Outlook connected');
-  if(state.style?.ready)bubbles.push('Writing style learned');
-  const openTasks=state.data.tasks.filter((t)=>!t.done).length;
-  if(bubbles.length<4&&state.data.courses.length)bubbles.push(`${state.data.courses.length} course${state.data.courses.length===1?'':'s'} tracked`);
+  const openTasks=(state.data.tasks||[]).filter((t)=>!t.done).length;
   if(bubbles.length<4&&openTasks)bubbles.push(`${openTasks} open task${openTasks===1?'':'s'}`);
+  bubbles.push(`Mode: ${state.data.agent?.mode==='actuate'?'Actuate':'Guide'}`);
   $('#hero-bubbles').innerHTML=bubbles.slice(0,4).map((b)=>`<span>${esc(b)}</span>`).join('');
 }
 
@@ -1668,11 +1656,7 @@ $('#chat-thread')?.addEventListener('click',async(e)=>{
   if(result?.error){state.chat.push({role:'nus',text:aiError(result.error,result.detail)});}
   else{
     state.chat.push({role:'nus',text:result.message||'Done.'});
-    if(result.navigate==='email'){
-      if(result.prefill?.help_type)$('#draft-help-type').value=result.prefill.help_type;
-      if(result.prefill?.course_id)$('#draft-course').value=String(result.prefill.course_id);
-      setView('email');autoDraftEmail();
-    }else await load();
+    await load();
   }
   persistChat();renderChat();
 });
@@ -1988,11 +1972,7 @@ $('#voice-thread')?.addEventListener('click',async(e)=>{
   if(result?.error){reply=aiError(result.error,result.detail);}
   else{
     reply=result.message||'Done.';
-    if(result.navigate==='email'){
-      if(result.prefill?.help_type)$('#draft-help-type').value=result.prefill.help_type;
-      if(result.prefill?.course_id)$('#draft-course').value=String(result.prefill.course_id);
-      setView('email');autoDraftEmail();
-    }else await load();
+    await load();
   }
   voiceTurns.push({role:'nus',text:reply});
   renderVoiceThread();
@@ -2075,40 +2055,20 @@ function renderProposal(){
   box.innerHTML=`<strong>J.A.R.V.I.S wants to:</strong> ${esc(p.command?.summary_for_user||'')}<div class="proposal-actions"><button id="proposal-confirm" class="primary-button">Confirm</button><button id="proposal-cancel" class="quiet-button">Cancel</button></div>`;
   box.classList.remove('hidden');
 }
-// After the wizard lands on the Email view: fill from the syllabus, and if the
-// professor's address was found, generate the draft immediately.
-function autoDraftEmail(){
-  $('#draft-fill')?.click();
-  setTimeout(()=>{ if($('#draft-prof-email').value.trim())$('#draft-generate')?.click(); },400);
-}
 $('#nus-proposal').addEventListener('click',async(event)=>{
   const button=event.target.closest('button'); if(!button)return;
-  if(button.dataset.wizHelp&&state.proposal){state.proposal.command.help_type=button.dataset.wizHelp;renderProposal();return;}
-  if(button.dataset.wizCourse&&state.proposal){
-    if(button.dataset.wizCourse!=='none')state.proposal.resolved.course_id=Number(button.dataset.wizCourse);
-    state.proposal.resolved.course_picked=true;renderProposal();return;
-  }
   if(button.dataset.wizFrom&&state.proposal){state.proposal.resolved.from=button.dataset.wizFrom;renderProposal();return;}
   if(button.id==='proposal-cancel'){state.proposal=null;renderProposal();return;}
   if(button.id!=='proposal-confirm'||!state.proposal)return;
   const proposal=state.proposal;state.proposal=null;renderProposal();
-  const pickedFrom=proposal.resolved?.from;
-  const result=await api.assistantExecute(proposal);
-  if(result.error){reportAiError(result);return;}
-  if(result.navigate==='email'){
-    if(result.prefill?.help_type)$('#draft-help-type').value=result.prefill.help_type;
-    if(result.prefill?.course_id)$('#draft-course').value=String(result.prefill.course_id);
-    setView('email');
-    if(pickedFrom&&$('#draft-from'))$('#draft-from').value=pickedFrom;
-    autoDraftEmail();
-  }
-  else await load();
-  showToast(result.message||'Done.');
+  const result=await api.assistantExecute?.(proposal);
+  if(result?.error){reportAiError(result);return;}
+  await load();
+  showToast(result?.message||'Done.');
 });
-$('#inbox-brief').addEventListener('click',(event)=>{if(event.target.closest('[data-goto-email]'))setView('email');});
 $('#today-list').addEventListener('click',async(event)=>{
   const button=event.target.closest('[data-move]'); if(!button)return;
-  await api.updateAssignment(Number(button.dataset.move),{status:'done'});
+  await api.updateTask(Number(button.dataset.move),{done:1});
   await load();showToast('Marked done.');
 });
 $('#view-history').addEventListener('click',()=>setView('history'));
@@ -2214,21 +2174,18 @@ $('#onboard-content').addEventListener('click',(event)=>{
 });
 
 function companionWelcome(){
-  const courses=state.data.courses.length;
-  const next=state.data.ranked[0];
-  const open=state.data.tasks.filter((task)=>!task.done).length;
+  const ragFiles=(state.data.rag&&state.data.rag.files)||0;
+  const open=(state.data.tasks||[]).filter((task)=>!task.done).length;
   const promises=focusPicked.map((label)=>focusPromise[label]).filter(Boolean).slice(0,3);
   const paragraphs=[
-    'Hey. I am your Companion, and I run on whatever you confirm in here. Nothing else.',
+    'Hey. I am your Companion, and I run on your local Desktop RAG and whatever you confirm in here.',
     promises.length
-      ? `You told me you are carrying ${focusPicked.slice(0,3).join(', ').toLowerCase()}. So here is what I will do with that: ${promises.join('; ')}. Import one real syllabus and I can start doing it today.`
-      : 'You skipped the picker, which is fine. Import one real syllabus and I will start from what is actually in it.',
-    courses
-      ? `Right now I have ${courses} course${courses===1?'':'s'} and ${open} open task${open===1?'':'s'} to work with.${next?` ${next.title} is the clearest next move: ${next.reason.toLowerCase()}`:''}`
-      : 'Right now I have nothing to work with, so Today is honest about being empty rather than filling itself with sample data.',
-    'Quick lay of the land. Today ranks your next move and tells you why it won. Map sits right under it: every course, source, and task as something you can drag, pan, and zoom. Calendar is the month as it actually is. Smart tasks breaks an outcome into steps you can check off. Under Jarvis you will find me on screen, plus the transcript of every session I have listened to.',
-    'One thing worth knowing since it shapes how you use this. I never invent a date or a grade. Everything I read lands in a review table first and waits for you to confirm it, which is why the numbers here are worth trusting.',
-    'So, do you want to import a syllabus and watch the whole loop run, or poke around first and ask me things?',
+      ? `You told me you want help with ${focusPicked.slice(0,3).join(', ').toLowerCase()}. ${promises.join('; ')}.`
+      : 'Desktop RAG is indexing your local projects so I already know what you are working on.',
+    `Right now I see ${ragFiles} indexed Desktop file${ragFiles===1?'':'s'} and ${open} open task${open===1?'':'s'}.`,
+    'Quick lay of the land. Today shows your Desktop RAG pulse and next moves. Map visualizes your sources and tasks. Calendar is your month. Smart tasks breaks an outcome into steps. Under Knot you will find me on screen and your session history.',
+    'By default I run in read-only Guide Mode, and double-Esc aborts any active run immediately.',
+    'Ask me about your Desktop projects or create a smart task whenever you are ready.',
   ];
   return paragraphs;
 }

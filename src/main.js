@@ -851,8 +851,41 @@ app.whenReady().then(async () => {
   }
 
   if (SMOKE) {
+    const rendererErrors = [];
+    if (win && !win.isDestroyed()) {
+      win.webContents.on('console-message', (_e, level, message) => {
+        if (level >= 3) rendererErrors.push(message);
+      });
+    }
     console.log('[nus] smoke ok: window created, db initialized, bridge ready, companion up');
-    setTimeout(() => app.quit(), 1600);
+    setTimeout(async () => {
+      try {
+        if (win && !win.isDestroyed()) {
+          const check = await win.webContents.executeJavaScript(`(() => {
+            const ready = document.body.classList.contains('ready');
+            const views = [...document.querySelectorAll('#nav [data-view]')].map(b => b.dataset.view);
+            for (const v of views) {
+              const btn = document.querySelector('#nav [data-view="' + v + '"]');
+              if (btn) btn.click();
+            }
+            const todayBtn = document.querySelector('#nav [data-view="today"]');
+            if (todayBtn) todayBtn.click();
+            return { ready, viewsCount: views.length };
+          })()`);
+          if (!check.ready || rendererErrors.length) {
+            console.error('[nus] smoke renderer check failed', { check, rendererErrors });
+            app.exit(1);
+            return;
+          }
+          console.log('[nus] smoke renderer ok:', JSON.stringify(check));
+        }
+      } catch (err) {
+        console.error('[nus] smoke renderer executeJavaScript failed', err);
+        app.exit(1);
+        return;
+      }
+      app.quit();
+    }, 1800);
   }
 });
 
