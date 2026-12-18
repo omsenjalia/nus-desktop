@@ -4,8 +4,9 @@
 // error object the UI can show.
 'use strict';
 
+const { ACP_PROVIDER_IDS, ACP_PROVIDERS } = require('./acp/providers');
 const MODEL_ID_PATTERN = /^[\w][\w.\-/:@]{0,137}$/;
-const PROVIDERS = ['claude-code', 'anthropic', 'gemini', 'openai', 'nvidia', 'groq', 'openrouter', 'opencode', 'ollama', 'custom'];
+const PROVIDERS = ['claude-code', 'anthropic', 'gemini', 'openai', 'nvidia', 'groq', 'openrouter', 'opencode', 'opencode-acp', 'antigravity', 'acp-custom', 'ollama', 'custom'];
 const PROVIDER_LABELS = {
   'claude-code': 'Claude Code',
   anthropic: 'Anthropic API',
@@ -15,6 +16,9 @@ const PROVIDER_LABELS = {
   groq: 'Groq',
   openrouter: 'OpenRouter',
   opencode: 'opencode go',
+  'opencode-acp': ACP_PROVIDERS['opencode-acp'].label,
+  antigravity: ACP_PROVIDERS.antigravity.label,
+  'acp-custom': ACP_PROVIDERS['acp-custom'].label,
   ollama: 'Ollama (local)',
   custom: 'Custom endpoint',
 };
@@ -36,12 +40,18 @@ const PROVIDER_DEFAULTS = {
   groq: 'llama-3.3-70b-versatile',
   openrouter: 'meta-llama/llama-3.3-70b-instruct',
   opencode: '',
+  'opencode-acp': '',
+  antigravity: '',
+  'acp-custom': '',
   ollama: 'llama3.2',
   custom: '',
 };
 const ANTHROPIC_KEY_NAME = 'anthropic_api_key';
 
-const needsKey = (provider) => !['ollama', 'custom', 'claude-code'].includes(provider);
+// ACP agents and Claude Code sign in with their own CLI; Ollama and a custom
+// endpoint need no key either.
+const KEYLESS_PROVIDERS = new Set(['ollama', 'custom', 'claude-code', ...ACP_PROVIDER_IDS]);
+const needsKey = (provider) => !KEYLESS_PROVIDERS.has(provider);
 const isProvider = (value) => PROVIDERS.includes(String(value || ''));
 const keyNameFor = (provider) => (provider === 'anthropic' ? ANTHROPIC_KEY_NAME : `desktop_key_${provider}`);
 

@@ -469,7 +469,7 @@ async function importDefault(){const result=await api.importSource('calendar_fil
 $('#import-primary').addEventListener('click',()=>setView('integrations'));
 $('#source-import').addEventListener('click',()=>setView('integrations'));
 
-const AI_ERRORS={cli_not_detected:'Claude Code was not found. Pick another provider in Settings, or install Claude Code.',no_ai:'Connect an AI provider first. Taking you to Settings.',empty_text:'No readable text in that file.',bad_json:'The AI reply was not readable. Try again.',read_failed:'Could not read that file.',storage_limit:'J.A.R.V.I.S local storage is full. Remove an import before adding another.',cli_timeout:'Claude Code took too long. Try again.',cli_failed:'Claude Code returned an error.',cli_spend_limit:'Your Claude subscription hit its spend limit. Add an Anthropic API key in Settings, or raise the limit in Claude Code.',cli_not_logged_in:'Claude Code is installed but signed out. Open a terminal, run "claude", then /login, or paste an Anthropic API key in Settings.',cli_spawn_failed:'Claude Code could not start.',api_failed:'The provider returned an error.',api_refused:'The AI declined this content.',api_timeout:'The API call timed out. Try again.',api_network:'Network problem reaching the provider.',unexpected_reply:'The provider answered, but not as expected.',source_missing:'That import is no longer on file.',target_not_found:'I could not find that item. Try its exact name.',incomplete_command:'I need a bit more detail.',unknown_intent:'That request did not survive the trip. Try again.'};
+const AI_ERRORS={cli_not_detected:'Claude Code was not found. Pick another provider in Settings, or install Claude Code.',no_ai:'Connect an AI provider first. Taking you to Settings.',empty_text:'No readable text in that file.',bad_json:'The AI reply was not readable. Try again.',read_failed:'Could not read that file.',storage_limit:'J.A.R.V.I.S local storage is full. Remove an import before adding another.',cli_timeout:'Claude Code took too long. Try again.',cli_failed:'Claude Code returned an error.',cli_spend_limit:'Your Claude subscription hit its spend limit. Add an Anthropic API key in Settings, or raise the limit in Claude Code.',cli_not_logged_in:'Claude Code is installed but signed out. Open a terminal, run "claude", then /login, or paste an Anthropic API key in Settings.',cli_spawn_failed:'Claude Code could not start.',api_failed:'The provider returned an error.',api_refused:'The AI declined this content.',api_timeout:'The API call timed out. Try again.',api_network:'Network problem reaching the provider.',unexpected_reply:'The provider answered, but not as expected.',source_missing:'That import is no longer on file.',target_not_found:'I could not find that item. Try its exact name.',incomplete_command:'I need a bit more detail.',unknown_intent:'That request did not survive the trip. Try again.',acp_not_detected:'That ACP agent command was not found. Install the agent CLI or set its command in Settings.',acp_not_authenticated:'That ACP agent is not signed in. Use Sign in, or run its login command in a terminal, then Test.',acp_timeout:'The ACP agent took too long. Try again.',acp_failed:'The ACP agent returned an error.',acp_cancelled:'The ACP request was cancelled.',acp_protocol:'The ACP agent sent an unreadable reply.',acp_spawn_failed:'The ACP agent could not start.',acp_needs_no_key:'ACP agents use their own CLI login; no API key is saved here.',empty_command:'Type the ACP agent command first.',unterminated_quote:'That command has an unmatched quote.',command_too_long:'That ACP command is too long.'};
 Object.assign(AI_ERRORS, { voice_setup_required:'Complete voice setup in J.A.R.V.I.S before recording.', capture_finalizing:'J.A.R.V.I.S is saving the last words. Please wait a moment.', companion_busy:'Finish your guide or voice question before recording.' });
 function aiError(code,detail){const base=AI_ERRORS[code]||`Request failed (${code}).`;return detail?`${base} (${String(detail).slice(0,120)})`:base;}
 
@@ -483,6 +483,9 @@ const DESKTOP_PROVIDER_META = {
   openrouter: { label: 'OpenRouter', placeholder: 'sk-or-…' },
   nvidia: { label: 'Nvidia', placeholder: 'nvapi-…' },
   opencode: { label: 'opencode go', placeholder: 'your opencode key' },
+  'opencode-acp': { label: 'opencode (ACP)', placeholder: 'no key needed' },
+  antigravity: { label: 'Antigravity (ACP)', placeholder: 'no key needed' },
+  'acp-custom': { label: 'ACP agent', placeholder: 'no key needed' },
   ollama: { label: 'Ollama (local)', placeholder: 'no key needed' },
   custom: { label: 'Custom endpoint', placeholder: 'optional key' },
 };
@@ -501,6 +504,7 @@ async function renderAiState(){
   const needsKey = (status && status.needsKey) || {};
   const keys = (status && status.keys) || {};
   const meta = DESKTOP_PROVIDER_META[provider] || { label: labels[provider] || 'No provider', placeholder: 'sk-…' };
+  const acpInfo = status?.acp && status.acp[provider] ? status.acp[provider] : null;
   const configured = Boolean(status && status.configured);
   const none = provider === 'none';
   const keyless = !none && !needsKey[provider];
@@ -515,10 +519,16 @@ async function renderAiState(){
     $('#ai-title').textContent = `Auto → ${label}`;
     $('#ai-copy').textContent = `Auto uses Claude Code when it is installed, otherwise the first provider with a key saved. Right now that is ${label}. Pick a provider above to pin one. Keys are stored on this device in settings.json.`;
   } else if (keyless) {
-    $('#ai-title').textContent = `${label}: no key needed`;
-    $('#ai-copy').textContent = provider === 'ollama'
-      ? 'Ollama runs on this machine; J.A.R.V.I.S talks to its local server. Start Ollama and pull a model (for example llama3.2), then test below.'
-      : 'The custom endpoint is used as-is. If it needs a key, paste one below; if it is an open proxy, leave it empty.';
+    $('#ai-title').textContent = acpInfo ? `${label}: ${acpInfo.detected ? 'ready' : 'command not detected'}` : `${label}: no key needed`;
+    if (acpInfo) {
+      $('#ai-copy').textContent = acpInfo.detected
+        ? `J.A.R.V.I.S starts "${acpInfo.command}" as an ACP agent. It signs in through its own CLI or free tier; no API key is kept here.`
+        : `J.A.R.V.I.S could not find "${acpInfo.command || 'an agent command'}". Install the agent CLI or set its command below.`;
+    } else if (provider === 'ollama') {
+      $('#ai-copy').textContent = 'Ollama runs on this machine; J.A.R.V.I.S talks to its local server. Start Ollama and pull a model (for example llama3.2), then test below.';
+    } else {
+      $('#ai-copy').textContent = 'The custom endpoint is used as-is. If it needs a key, paste one below; if it is an open proxy, leave it empty.';
+    }
   } else {
     $('#ai-title').textContent = keys[provider] ? `${label}: key saved` : `${label} needs a key`;
     $('#ai-copy').textContent = `J.A.R.V.I.S will use ${label} for syllabus reading, ask-anything and scheduled asks. Keys are stored on this device in settings.json and never leave it except to call the provider.`;
@@ -529,6 +539,7 @@ async function renderAiState(){
   const note = $('#desktop-keyless-note');
   if (note) {
     if (none && choice === 'auto') { note.textContent = 'Pick a provider above, paste its key, then leave Auto on; Auto will find it from then on.'; note.classList.remove('hidden'); }
+    else if (acpInfo) { note.textContent = acpInfo.detected ? 'Agent found. Sign-in stays in the agent\'s own store; no API key is stored here.' : `Command not found: ${acpInfo.command || 'not set'}. ${acpInfo.install || 'Install the agent CLI'}${acpInfo.signIn ? `, then run ${acpInfo.signIn}.` : '.'}`; note.classList.remove('hidden'); }
     else if (keyless) { note.textContent = provider === 'ollama' ? 'Ollama needs a running server, not a key.' : provider === 'claude-code' ? 'Claude Code runs on your subscription. Nothing to paste here.' : 'This endpoint works without a key. Paste one only if your proxy requires it.'; note.classList.remove('hidden'); }
     else note.classList.add('hidden');
   }
@@ -538,6 +549,26 @@ async function renderAiState(){
   // Base URL row: custom only.
   const baseField = $('#desktop-base-field'); if (baseField) baseField.classList.toggle('hidden', provider !== 'custom');
   const baseInput = $('#desktop-base-url'); if (baseInput && status?.baseUrl && !baseInput.value) baseInput.value = status.baseUrl;
+  // ACP command row: only for ACP agents. Credentials stay in the agent CLI.
+  const acpField = $('#desktop-acp-field'); if (acpField) acpField.classList.toggle('hidden', !acpInfo);
+  const acpCommandInput = $('#desktop-acp-command');
+  if (acpCommandInput && acpInfo && document.activeElement !== acpCommandInput) {
+    acpCommandInput.value = acpInfo.command || '';
+    acpCommandInput.placeholder = acpInfo.defaultCommand || 'agent-command --acp';
+  }
+  const acpSignIn = $('#desktop-acp-signin'); if (acpSignIn) acpSignIn.classList.toggle('hidden', !acpInfo || !acpInfo.signIn);
+  const acpHint = $('#desktop-acp-hint');
+  if (acpHint) {
+    if (acpInfo) {
+      acpHint.textContent = acpInfo.detected
+        ? `Agent command found.${acpInfo.signIn ? ` Sign in from its CLI if needed: ${acpInfo.signIn}` : ''}`
+        : `Not detected on this machine. ${acpInfo.install || 'Install the agent CLI'}${acpInfo.signIn ? `; sign in with ${acpInfo.signIn}` : ''}.`;
+      acpHint.classList.toggle('error', !acpInfo.detected);
+      acpHint.classList.remove('hidden');
+    } else {
+      acpHint.classList.add('hidden');
+    }
+  }
   // Model field: per provider, empty means the provider default.
   const modelInput = $('#desktop-model');
   if (modelInput && document.activeElement !== modelInput) {
@@ -559,6 +590,29 @@ $('#desktop-provider')?.addEventListener('change',async(e)=>{
   if (result && result.error) { showToast('That provider choice was not saved.'); return; }
   $('#ai-test-result').textContent = '';
   await renderAiState();
+});
+$('#desktop-acp-command')?.addEventListener('change',async(e)=>{
+  const status = await api.aiStatus().catch(() => null);
+  const target = desktopTargetProvider(status);
+  const result = await api.aiSetAcpCommand?.(target, e.target.value.trim());
+  if (result?.error) {
+    const hint = $('#desktop-acp-hint');
+    if (hint) { hint.textContent = aiError(result.error); hint.classList.add('error'); hint.classList.remove('hidden'); }
+    return;
+  }
+  await renderAiState();
+});
+$('#desktop-acp-signin')?.addEventListener('click',async()=>{
+  const status = await api.aiStatus().catch(() => null);
+  const target = desktopTargetProvider(status);
+  const result = await api.aiAcpSignIn?.(target);
+  const hint = $('#desktop-acp-hint');
+  if (hint && result?.instructions) {
+    hint.textContent = result.instructions;
+    hint.classList.toggle('error', Boolean(result.error) || result.ok === false);
+    hint.classList.remove('hidden');
+  }
+  if (result?.error) showToast(aiError(result.error));
 });
 $('#desktop-key-save')?.addEventListener('click',async()=>{
   const value = $('#desktop-key').value;
@@ -943,10 +997,17 @@ async function refreshDesktopModels(force){
   const baseUrl=($('#desktop-base-url')?.value||'').trim();
   const scope='desktop:'+provider+'|'+(provider==='custom'?baseUrl:'');
   if(force)modelFetchCache.delete(scope);
+  // ACP agents are spawned on demand: only ask them when Find models is clicked.
+  if(status?.acp && status.acp[provider] && !force){
+    const info=status.acp[provider];
+    if(hint){hint.textContent=info.detected?'Click Find models to ask the ACP agent which models it offers.':'Install or set the ACP agent command first.';hint.classList.toggle('error',!info.detected);}
+    return;
+  }
   const target=choice==='auto'?'auto':choice;
   const result=await cachedFetch(scope,()=>api.aiListModels?.(target,baseUrl) ?? Promise.resolve({ok:false,error:'This build cannot list models.'})).catch((e)=>({ok:false,error:String(e&&e.message||e)}));
   if(result&&result.ok)fillModelDatalist(datalist,result.models);
-  modelHint(hint,result,target==='claude-code'||target==='anthropic'?'Claude models':'models');
+  const noun=target==='claude-code'||target==='anthropic'?'Claude models':(status?.acp&&status.acp[provider]?'ACP models':'models');
+  modelHint(hint,result,noun);
 }
 function companionModelScope(){
   const provider=$('#companion-ai-provider')?.value||'gemini';

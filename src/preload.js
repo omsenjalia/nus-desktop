@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('nus', {
   aiTest: () => ipcRenderer.invoke('ai:test'),
   aiListModels: (provider, baseUrl) => ipcRenderer.invoke('ai:list-models', provider || 'auto', baseUrl),
   aiSetProvider: (provider) => ipcRenderer.invoke('ai:set-provider', provider),
+  aiSetAcpCommand: (provider, command) => ipcRenderer.invoke('ai:set-acp-command', provider, command),
+  aiAcpSignIn: (provider) => ipcRenderer.invoke('ai:acp-signin', provider),
   aiSetDesktopModel: (payload) => ipcRenderer.invoke('ai:set-model', payload),
   aiSetBaseUrl: (value) => ipcRenderer.invoke('ai:set-base-url', value),
   settingsStatus: () => ipcRenderer.invoke('settings:status'),

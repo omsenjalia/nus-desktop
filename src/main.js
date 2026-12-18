@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, Notification, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { spawn } = require('child_process');
 const { findProtocolUrl, registerProtocolClient, routeProtocolUrl, dataDirFromArgv, friendlySignInError } = require('./protocol');
 const SMOKE = process.argv.includes('--smoke');
 // Set the profile before importing modules that cache paths at load time.
@@ -696,7 +697,10 @@ function initAgentAndRag() {
   });
 
   agentRuntime = createAgentRuntime({
-    llmComplete: (prompt) => ai.complete(prompt),
+    llmComplete: (input) => ai.complete(
+      input && typeof input === 'object' ? String(input.prompt || '') : String(input || ''),
+      { mode: input && typeof input === 'object' ? input.mode : undefined },
+    ),
     tools: agentTools,
     ragSearch: (query, opts) => (desktopIndexer ? desktopIndexer.search(query, opts) : []),
     decider: { evaluateAction },
@@ -1196,7 +1200,7 @@ const handlers = {
     if (!result.error) await refreshGcalCache();
     return result;
   },
-  'ai:status': async () => ({ ...await ai.status(), model: ai.activeModel() }),
+  'ai:status': async () => await ai.status(),
   // Keys, one per provider. No argument keeps the historic behavior: saves the
   // Anthropic key for Claude Code users. 'auto' resolves to the provider that
   // would actually answer right now.
@@ -1211,6 +1215,28 @@ const handlers = {
     return ai.clearApiKey(provider || undefined);
   },
   'ai:set-provider': (_event, provider) => ai.setDesktopProvider(provider),
+  // ACP agents keep credentials in their own CLI store. The desktop only saves
+  // which command starts the agent; keys are never collected for these.
+  'ai:set-acp-command': (_event, provider, command) => ai.setAcpCommand(String(provider || ''), command),
+  'ai:acp-signin': (_event, providerArg) => {
+    const provider = String(providerArg || '');
+    const command = ai.acpSignInCommand(provider);
+    if (!command) return { error: 'no_signin_command' };
+    const instructions = `Sign in from a terminal with: ${command}\nWhen it finishes, click Test in J.A.R.V.I.S.`;
+    try {
+      if (process.platform === 'win32') {
+        spawn('cmd.exe', ['/c', 'start', '', 'cmd.exe', '/k', command], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+      } else if (process.platform === 'darwin') {
+        spawn('osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(command)}`], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn('x-terminal-emulator', ['-e', 'sh', '-lc', command], { detached: true, stdio: 'ignore' }).unref();
+      }
+      return { ok: true, provider, command, instructions };
+    } catch {
+      // No terminal available: still tell the user exactly what to run.
+      return { ok: false, provider, command, instructions };
+    }
+  },
   'ai:set-model': async (_event, payload) => {
     const provider = payload?.provider === 'auto' ? await ai.resolveProvider() : payload?.provider;
     return ai.setDesktopModel(provider, payload?.model);
@@ -1226,6 +1252,7 @@ const handlers = {
       return listModels('anthropic', { apiKey: key });
     }
     if (provider === 'none') return { ok: false, error: 'No provider configured yet. Pick one above.' };
+    if (require('./acp/providers').isAcpProvider(provider)) return ai.listAcpModels(provider);
     const key = provider === 'anthropic' ? secrets.getSecret(ai.KEY_NAME) : secrets.getSecret(`desktop_key_${provider}`);
     const baseUrl = String(baseUrlArg == null ? (provider === 'custom' ? (require('./settings-file').getPreferences().desktop_base_url || '') : '') : baseUrlArg).trim();
     if (provider === 'custom' && !baseUrl) return { ok: false, error: 'A custom endpoint needs a base URL first.' };

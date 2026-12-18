@@ -242,10 +242,17 @@
                     <option value="openrouter">OpenRouter</option>
                     <option value="nvidia">Nvidia</option>
                     <option value="opencode">opencode go</option>
+                    <option value="opencode-acp">opencode (ACP · CLI login / free tier, no key)</option>
+                    <option value="antigravity">Antigravity (ACP · Google login, no key)</option>
+                    <option value="acp-custom">ACP agent (custom command, no key)</option>
                     <option value="ollama">Ollama (local, no key)</option>
                     <option value="custom">Custom endpoint (OpenAI-compatible)</option>
                   </select></label>
                   <label class="field hidden" id="desktop-base-field"><span>Base URL</span><input id="desktop-base-url" type="text" placeholder="https://host/v1" autocomplete="off" spellcheck="false" /></label>
+                  <label class="field hidden" id="desktop-acp-field"><span>ACP agent command <span class="field-note">runs like: opencode acp</span></span>
+                    <div class="model-find-row"><input id="desktop-acp-command" type="text" placeholder="opencode acp" autocomplete="off" spellcheck="false" /><button id="desktop-acp-signin" class="quiet-button" type="button">Sign in</button></div>
+                  </label>
+                  <p id="desktop-acp-hint" class="field-hint hidden"></p>
                   <p id="desktop-keyless-note" class="field-hint hidden"></p>
                   <div class="field" id="desktop-key-row">
                     <label class="field"><span id="desktop-key-label">API key</span><input id="desktop-key" type="password" placeholder="sk-…" autocomplete="off" /></label>

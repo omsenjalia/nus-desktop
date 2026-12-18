@@ -42,8 +42,14 @@ function desktopPreferences() { return require('./settings-file').getPreferences
 function desktopModelFor(provider) { return providerMatrix.desktopModelFor(desktopPreferences(), provider); }
 function desktopProviderChoice() { return providerMatrix.desktopProviderChoice(desktopPreferences()); }
 function desktopBaseUrl() { return providerMatrix.desktopBaseUrl(desktopPreferences()); }
+const acpCommand = require('./acp/command');
+const acpClient = require('./acp/client');
+const acpProviders = require('./acp/providers');
+
+const IS_ACP_PROVIDER = (provider) => acpProviders.isAcpProvider(provider);
+
 function keyFor(provider) {
-  if (provider === 'claude-code') return '';
+  if (provider === 'claude-code' || IS_ACP_PROVIDER(provider)) return '';
   return secrets.getSecret(keyNameFor(provider)) || '';
 }
 // The provider the desktop actually uses right now. 'auto' means: Claude
@@ -100,6 +106,7 @@ function setProviderKey(value, providerArg) {
     return { ok: true, provider: 'anthropic' };
   }
   if (provider === 'claude-code') return { error: 'claude_code_needs_no_key' };
+  if (IS_ACP_PROVIDER(provider)) return { error: 'acp_needs_no_key' };
   if (!key && needsKey(provider)) return { error: 'empty_key' };
   if (!key) { secrets.deleteSecret(keyNameFor(provider)); return { ok: true, provider, cleared: true }; }
   secrets.setSecret(keyNameFor(provider), key);
@@ -110,9 +117,80 @@ function clearProviderKey(providerArg) {
   secrets.deleteSecret(keyNameFor(provider || 'anthropic'));
   return { ok: true, provider: provider || 'anthropic' };
 }
+// --- ACP agents: auth and config live in the agent's own CLI store ---------
+const acpDetectCache = new Map();
+
+function acpOverrides() {
+  const prefs = desktopPreferences();
+  const raw = prefs && typeof prefs.desktop_acp_commands === 'object' && prefs.desktop_acp_commands ? prefs.desktop_acp_commands : {};
+  const out = {};
+  for (const id of acpProviders.ACP_PROVIDER_IDS) {
+    out[id] = typeof raw[id] === 'string' ? raw[id].trim().slice(0, acpCommand.MAX_COMMAND_LENGTH) : '';
+  }
+  return out;
+}
+
+function acpCommandLine(provider) {
+  const def = acpProviders.ACP_PROVIDERS[provider];
+  if (!def) return '';
+  return acpOverrides()[provider] || def.defaultCommand || '';
+}
+
+function setAcpCommand(provider, value) {
+  if (!IS_ACP_PROVIDER(provider)) return { error: 'unknown_provider' };
+  const clean = String(value == null ? '' : value).trim().slice(0, acpCommand.MAX_COMMAND_LENGTH);
+  if (clean) {
+    const parsed = acpCommand.parseCommandLine(clean);
+    if (parsed.error) return { error: parsed.error };
+  }
+  const prefs = desktopPreferences();
+  const raw = prefs && typeof prefs.desktop_acp_commands === 'object' && prefs.desktop_acp_commands ? { ...prefs.desktop_acp_commands } : {};
+  const fallback = acpProviders.ACP_PROVIDERS[provider].defaultCommand || '';
+  if (!clean || clean === fallback) delete raw[provider];
+  else raw[provider] = clean;
+  require('./settings-file').setPreference('desktop_acp_commands', raw);
+  acpDetectCache.clear();
+  return { ok: true, provider, command: acpCommandLine(provider) };
+}
+
+function acpSignInCommand(provider) {
+  const def = acpProviders.ACP_PROVIDERS[provider];
+  return def ? def.signIn || '' : '';
+}
+
+async function acpStatus() {
+  const overrides = acpOverrides();
+  const out = {};
+  for (const id of acpProviders.ACP_PROVIDER_IDS) {
+    const def = acpProviders.ACP_PROVIDERS[id];
+    const commandLine = overrides[id] || def.defaultCommand || '';
+    const parsed = acpCommand.parseCommandLine(commandLine);
+    let detected = false;
+    if (parsed && parsed.command) {
+      if (acpDetectCache.has(commandLine)) detected = acpDetectCache.get(commandLine);
+      else {
+        detected = Boolean(await acpCommand.resolveExecutable(parsed.command));
+        acpDetectCache.set(commandLine, detected);
+      }
+    }
+    out[id] = {
+      command: commandLine,
+      defaultCommand: def.defaultCommand || '',
+      install: def.install || '',
+      signIn: def.signIn || '',
+      detected,
+    };
+  }
+  return out;
+}
+
 async function desktopStatus() {
   const provider = await resolveProvider();
   const models = desktopPreferences().desktop_models || {};
+  const acp = await acpStatus();
+  const configured = IS_ACP_PROVIDER(provider)
+    ? Boolean(acp[provider] && acp[provider].detected)
+    : provider !== 'none' && (!needsKey(provider) || Boolean(keyFor(provider)));
   return {
     provider,
     providerChoice: desktopProviderChoice(),
@@ -124,7 +202,8 @@ async function desktopStatus() {
     defaultModel: PROVIDER_DEFAULTS[provider] || '',
     desktopModels: { ...models },
     baseUrl: desktopBaseUrl(),
-    configured: provider !== 'none' && (!needsKey(provider) || Boolean(keyFor(provider))),
+    acp,
+    configured,
   };
 }
 const IS_WIN = process.platform === 'win32';
@@ -204,7 +283,9 @@ async function detectCliUnix() {
 async function status() {
   const cliPath = await detectCli();
   const desk = await desktopStatus();
-  const configured = desk.configured || Boolean(cliPath);
+  // Auto can fall back to Claude Code; an explicit provider is configured only
+  // when its own requirements are met.
+  const configured = desk.configured || (desk.provider === 'none' && Boolean(cliPath));
   return {
     cli: Boolean(cliPath),
     apiKey: PROVIDERS.slice(1).some((p) => Boolean(keyFor(p))),
@@ -219,6 +300,7 @@ async function status() {
     needsKey: desk.needsKey,
     baseUrl: desk.baseUrl,
     desktopModels: desk.desktopModels,
+    acp: desk.acp,
   };
 }
 
@@ -303,8 +385,16 @@ function classifyCliError(detail) {
 }
 
 let streamChild = null;
+let activeAcpClient = null;
 
 function cancelStream() {
+  if (activeAcpClient) {
+    const client = activeAcpClient;
+    activeAcpClient = null;
+    try { client.cancel(); } catch {}
+    try { client.dispose(); } catch {}
+    return { ok: true };
+  }
   if (!streamChild) return { ok: false };
   try { streamChild.kill(); } catch {}
   killTree(streamChild);
@@ -419,6 +509,8 @@ async function completeStream(prompt, onEvent) {
       result = await runApi(fallback, truncate(String(prompt)), activeModel());
       if (result.text) onEvent({ type: 'delta', text: result.text });
     }
+  } else if (IS_ACP_PROVIDER(provider)) {
+    result = await runAcpCompletion(provider, prompt, { onEvent });
   } else {
     result = await complete(prompt);
     if (result.text) onEvent({ type: 'delta', text: result.text });
@@ -564,6 +656,93 @@ function logAiError(code, detail) {
   try { fs.appendFileSync(path.join(app.getPath('userData'), 'ai-errors.log'), line); } catch {}
 }
 
+// ACP agents take their own content blocks: text plus inline base64 images.
+function acpBlocksOf(prompt) {
+  return blocksOf(prompt).map((block) => {
+    if (block && block.type === 'image') {
+      return {
+        type: 'image',
+        data: String(block.source?.data || ''),
+        mimeType: String(block.source?.media_type || 'image/png'),
+      };
+    }
+    return { type: 'text', text: String((block && block.text) || '') };
+  }).filter((block) => block.type !== 'text' || block.text);
+}
+
+async function runAcpCompletion(provider, prompt, options = {}) {
+  const commandLine = acpCommandLine(provider);
+  const parsed = acpCommand.parseCommandLine(commandLine);
+  if (parsed.error) {
+    return { error: 'acp_not_detected', detail: 'No ACP agent command is set for this provider. Add one in Settings.' };
+  }
+  const cwd = app.getPath('userData');
+  const permissionPolicy = options.permissionPolicy || (options.mode === 'actuate' ? 'allow' : 'guide');
+  const onEvent = typeof options.onEvent === 'function' ? options.onEvent : undefined;
+  const client = acpClient.createAcpClient({
+    command: parsed.command,
+    args: parsed.args,
+    cwd,
+    permissionPolicy,
+    timeoutMs: CLI_TIMEOUT_MS,
+    onEvent,
+  });
+  activeAcpClient = client;
+  try {
+    await client.start();
+    await client.newSession({ cwd });
+    const model = desktopModelFor(provider);
+    if (model) {
+      try {
+        await client.setConfigOption('model', model);
+      } catch (error) {
+        // An unsupported model pin should not block the agent's default.
+        if (!(error instanceof acpClient.AcpError) || error.code !== 'acp_failed') throw error;
+      }
+    }
+    const result = await client.prompt(acpBlocksOf(prompt));
+    if (result.cancelled) return { error: 'acp_cancelled' };
+    return { text: result.text, stopReason: result.stopReason, toolEvents: result.toolEvents };
+  } catch (error) {
+    const code = error instanceof acpClient.AcpError
+      ? error.code
+      : acpClient.classifyAcpError({ message: String((error && error.message) || error) });
+    return { error: code, detail: String((error && error.message) || error).slice(0, 300) };
+  } finally {
+    if (activeAcpClient === client) activeAcpClient = null;
+    try { client.dispose(); } catch {}
+  }
+}
+
+// Ask an ACP agent what models it offers, by opening a throwaway session and
+// reading its configOptions. Only on demand: spawning an agent is not free.
+async function listAcpModels(provider) {
+  if (!IS_ACP_PROVIDER(provider)) return { ok: false, error: 'Unknown ACP provider.' };
+  const parsed = acpCommand.parseCommandLine(acpCommandLine(provider));
+  if (parsed.error) return { ok: false, error: 'No ACP agent command is set for this provider.' };
+  const cwd = app.getPath('userData');
+  const client = acpClient.createAcpClient({
+    command: parsed.command,
+    args: parsed.args,
+    cwd,
+    timeoutMs: 30000,
+  });
+  try {
+    await client.start();
+    await client.newSession({ cwd });
+    const { models } = client.models();
+    const clean = models
+      .filter((item) => item && item.id && providerMatrix.MODEL_ID_PATTERN.test(item.id))
+      .slice(0, 300);
+    if (!clean.length) return { ok: false, error: 'The agent did not advertise models; it will use its own default.' };
+    return { ok: true, models: clean };
+  } catch (error) {
+    return { ok: false, error: `Could not ask the agent for models: ${String((error && error.message) || error).slice(0, 160)}` };
+  } finally {
+    try { client.dispose(); } catch {}
+  }
+}
+
 async function complete(prompt, options = {}) {
   const guide = options.guidance ? require('./guide-input').guideInput(prompt, options.imageDataUrl) : null;
   const provider = await resolveProvider();
@@ -581,6 +760,8 @@ async function complete(prompt, options = {}) {
       const fallback = keyFor('anthropic');
       if (result.error && fallback) result = await runApi(fallback, guide ? guide.content : truncate(String(prompt)), activeModel());
     }
+  } else if (IS_ACP_PROVIDER(provider)) {
+    result = await runAcpCompletion(provider, guide ? guide.content : String(prompt == null ? '' : prompt), { mode: options.mode });
   } else if (provider === 'anthropic') {
     result = await runApi(keyFor('anthropic'), guide ? guide.content : truncate(String(prompt)), activeModel());
   } else if (provider === 'gemini') {
@@ -606,4 +787,4 @@ async function testConnection() {
   return /\bOK\b/i.test(result.text) ? { ok: true } : { error: 'unexpected_reply' };
 }
 
-module.exports = { status, setApiKey, clearApiKey, testConnection, complete, completeStream, cancelStream, parseJsonBlock, MODEL, KEY_NAME, PROVIDERS, PROVIDER_LABELS, PROVIDER_DEFAULTS, setModel, activeModel, setDesktopProvider, setDesktopModel, setDesktopBaseUrl, desktopProviderChoice, desktopStatus, resolveModel, resolveProvider };
+module.exports = { status, setApiKey, clearApiKey, testConnection, complete, completeStream, cancelStream, parseJsonBlock, MODEL, KEY_NAME, PROVIDERS, PROVIDER_LABELS, PROVIDER_DEFAULTS, setModel, activeModel, setDesktopProvider, setDesktopModel, setDesktopBaseUrl, desktopProviderChoice, desktopStatus, resolveModel, resolveProvider, setAcpCommand, acpSignInCommand, acpCommandLine, acpStatus, listAcpModels };
